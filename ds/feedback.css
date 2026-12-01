@@ -1,5 +1,5 @@
 /* ==========================================================================
-   feedback.css — Ant Design v5 交互反馈（hub 自有，不随 design-system 同步覆盖）
+   feedback.css — 黄页交互反馈（沿用共享 BoardUI 样式令牌）
    --------------------------------------------------------------------------
    只用 antd-lite 已有 token，不引入新配色、不引入动画库。
    · Spin（四圆点）· Button loading · Message · Notification
@@ -40,8 +40,7 @@
 .ant-spin-lg .ant-spin-dot-item { width: 14px; height: 14px; }
 .ant-spin-text {
   color: var(--ant-primary);
-  font-size: var(--ant-font-size-base);
-  line-height: 1.5714;
+  font: var(--type-body);
 }
 
 /* 全屏：首屏加载。默认隐藏，html.ant-booting 时盖住页面（脚本在 head 里加上这个 class） */
@@ -55,7 +54,7 @@ html.ant-booting .ant-spin-fullscreen.ant-boot-spin {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: rgba(255, 255, 255, .75);
+  background: color-mix(in srgb, var(--color-background-primary-default) 75%, transparent);
 }
 html.ant-booting .ant-header,
 html.ant-booting .container {
@@ -111,14 +110,14 @@ html.ant-booting .container {
   border-color: var(--ant-color-border);
 }
 .ant-btn.ant-btn-primary.ant-btn-loading[disabled] {
-  color: #fff;
-  background: var(--ant-primary);
-  border-color: var(--ant-primary);
+  color: var(--color-text-white);
+  background: var(--gradient-button-primary-default);
+  border-color: transparent;
 }
 .ant-btn.ant-btn-danger.ant-btn-loading[disabled] {
-  color: #cf1322;
+  color: var(--color-text-destructive);
   background: var(--ant-color-bg-container);
-  border-color: var(--ant-error);
+  border-color: var(--ant-error-border);
 }
 
 /* ---- Message（顶中、白底、浅阴影） -------------------------------------- */
@@ -145,11 +144,7 @@ html.ant-booting .container {
   gap: 8px;
   max-width: min(520px, calc(100vw - 32px));
   padding: 9px 12px;
-  background: #fff;
-  border-radius: var(--ant-radius-lg);
-  box-shadow: var(--ant-shadow-dropdown);
-  font-size: var(--ant-font-size-base);
-  line-height: 1.5714;
+  font: var(--type-body);
   color: var(--ant-color-text);
 }
 .ant-message-icon { font-size: 16px; line-height: 1; flex: none; margin-top: 2px; }
@@ -180,9 +175,6 @@ html.ant-booting .container {
   align-items: flex-start;
   gap: 12px;
   padding: 16px 24px;
-  background: #fff;
-  border-radius: var(--ant-radius-lg);
-  box-shadow: var(--ant-shadow-dropdown);
   animation: antNoticeIn .2s cubic-bezier(.23, 1, .32, 1);
 }
 .ant-notification-notice-leave { animation: antNoticeOut .2s ease-in forwards; }
@@ -194,15 +186,12 @@ html.ant-booting .container {
 .ant-notification-notice-info .ant-notification-notice-icon { color: var(--ant-primary); }
 .ant-notification-notice-content { flex: 1; min-width: 0; }
 .ant-notification-notice-message {
-  font-size: var(--ant-font-size-card-title);
-  font-weight: 600;
-  line-height: 1.5;
+  font: var(--type-headline);
   color: var(--ant-color-text);
 }
 .ant-notification-notice-description {
   margin-top: 4px;
-  font-size: var(--ant-font-size-base);
-  line-height: 1.5714;
+  font: var(--type-body);
   color: var(--ant-color-text);
 }
 .ant-notification-notice-close {
@@ -244,7 +233,7 @@ html.ant-booting .container {
   width: 100%;
   height: 8px;
   overflow: hidden;
-  background: rgba(0, 0, 0, .06);
+  background: var(--color-chart-track);
   border-radius: 100px;
 }
 .ant-progress-bg {

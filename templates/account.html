@@ -40,3 +40,29 @@
   </div>
 </div>
 {% endblock %}
+
+{% block tail %}
+<script>
+(function () {
+  const form = document.getElementById('pw-go').form;
+  const password = document.getElementById('pw-new');
+  const confirmation = document.getElementById('pw-new2');
+
+  // Validate before the shared document listener enters the loading state.
+  window.addEventListener('submit', function (event) {
+    if (event.target !== form || password.value === confirmation.value) return;
+    event.preventDefault();
+    event.stopPropagation();
+    confirmation.setAttribute('aria-invalid', 'true');
+    confirmation.focus();
+    MheroFeedback.toast('error', '两次输入的新密码不一致');
+  }, true);
+
+  [password, confirmation].forEach(function (input) {
+    input.addEventListener('input', function () {
+      confirmation.removeAttribute('aria-invalid');
+    });
+  });
+})();
+</script>
+{% endblock %}

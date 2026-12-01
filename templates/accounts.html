@@ -29,7 +29,8 @@
   }
 </style>
 
-<header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页">
+<header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页"
+        {% if msg %}data-af-toast="success"{% endif %} data-af-toast-text="操作已完成">
   <div class="ant-page-header-heading">
     <h1>账号管理</h1>
     <div class="ant-page-header-sub">新建账号、开通系统、重置密码与停用（经统一账号服务，全部操作两步确认并写入审计）</div>
@@ -37,7 +38,7 @@
   </div>
 </header>
 
-{% if msg %}<div class="ant-alert ant-alert-success" id="flash-ok"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
+{% if msg %}<div class="ant-alert ant-alert-success" role="status"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
 {% if err %}<div class="ant-alert ant-alert-error" id="flash-err"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ err }}</div></div>{% endif %}
 
 {% if not configured %}

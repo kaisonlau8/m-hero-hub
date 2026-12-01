@@ -10,21 +10,23 @@
   @media (max-width: 768px) { .hub-grid { grid-template-columns: 1fr; } }
 
   .hub-card { display: flex; flex-direction: column; min-height: 176px; transition: border-color .15s, box-shadow .15s; }
-  .hub-card:hover { border-color: var(--ant-color-border-strong); box-shadow: var(--ant-shadow-dropdown); }
+  @media (hover: hover) {
+    .hub-card:hover { border-color: var(--color-border-button-hover); box-shadow: var(--shadow-sm); }
+  }
   .hub-card-top { display: flex; align-items: center; justify-content: space-between; gap: var(--ant-space-2); margin-bottom: var(--ant-space-3); }
-  .hub-card h3 { font-size: var(--ant-font-size-card-title); margin-bottom: var(--ant-space-1); }
-  .hub-card .hub-desc { color: var(--ant-color-text-secondary); font-size: var(--ant-font-size-table); flex: 1; margin-bottom: var(--ant-space-3); line-height: 1.6; }
+  .hub-card h3 { font: var(--type-headline); margin-bottom: var(--ant-space-1); }
+  .hub-card .hub-desc { color: var(--color-text-secondary); font: var(--type-body); flex: 1; margin-bottom: var(--ant-space-3); }
   /* 图标底色圆块（按分类着色，不承载在线/离线语义——状态只看 Tag） */
   .hub-ico {
-    width: 40px; height: 40px; border-radius: 10px; flex: none;
+    width: 40px; height: 40px; border-radius: var(--radius-xl); flex: none;
     display: inline-flex; align-items: center; justify-content: center; font-size: 20px;
   }
   .hub-ico .ai { width: 20px; height: 20px; }
-  .hub-ico.t-orange { background: #fff7e6; color: #d46b08; }
-  .hub-ico.t-blue { background: var(--ant-primary-bg); color: var(--ant-primary); }
-  .hub-ico.t-green { background: var(--ant-success-bg); color: #389e0d; }
-  .hub-ico.t-purple { background: #f9f0ff; color: #722ed1; }
-  .hub-ico.t-red { background: var(--ant-error-bg); color: #cf1322; }
+  .hub-ico.t-orange { background: var(--color-status-cyan-background); color: var(--color-status-cyan-text); }
+  .hub-ico.t-blue { background: var(--color-notification-information-background); color: var(--color-button-ghost-foreground); }
+  .hub-ico.t-green { background: var(--color-notification-success-background); color: var(--color-status-lime-text); }
+  .hub-ico.t-purple { background: var(--color-status-purple-background); color: var(--color-status-purple-text); }
+  .hub-ico.t-red { background: var(--color-notification-error-background); color: var(--color-status-rose-text); }
   .hub-open-wrap { display: inline-flex; }
   .hub-open-wrap .ant-btn { min-width: 96px; }
   #hub-sync { display: inline-flex; align-items: center; gap: 8px; }

@@ -8,7 +8,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="/ds/brand/icon-16.png">
   <link rel="icon" type="image/png" sizes="32x32" href="/ds/brand/icon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/ds/brand/icon-180.png">
-  <meta name="theme-color" content="#1677ff">
+  <meta name="theme-color" content="#ffffff">
   <script>document.documentElement.classList.add('ant-booting');</script>
   <style>{{ ds_css()|safe }}</style>
   <style>{{ ds_feedback_css()|safe }}</style>
@@ -20,15 +20,19 @@
     @media (max-width: 640px) { .ant-header .in { padding: 0 var(--ant-space-4); } }
     @media (max-width: 360px) { .ant-header .in { padding: 0 var(--ant-space-3); } }
     .hub-crumb { font-size: var(--ant-font-size-table); color: var(--ant-color-text-tertiary); white-space: nowrap; }
-    /* 顶栏右侧用户下拉（Ant Dropdown 规格；独立实现，不依赖 .mi 结构） */
+    /* 顶栏右侧用户下拉（保留黄页自己的 .hub-user 结构）。 */
     .hub-user { position: relative; margin-left: auto; }
     .hub-user > button {
       display: inline-flex; align-items: center; gap: 8px;
       height: 36px; padding: 0 12px;
       background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-border);
-      border-radius: var(--ant-radius-md); font: inherit; color: var(--ant-color-text); cursor: pointer;
+      border-radius: var(--radius-2lg); font: var(--type-body-medium); color: var(--color-text-primary); cursor: pointer;
+      box-shadow: var(--shadow-xs);
     }
-    .hub-user > button:hover, .hub-user.open > button { border-color: var(--ant-primary); color: var(--ant-primary); }
+    .hub-user.open > button { background: var(--color-pill-tab-blue-selected-background); color: var(--color-button-ghost-foreground); }
+    @media (hover: hover) {
+      .hub-user > button:hover { border-color: var(--color-border-button-hover); background: var(--color-background-primary-hover); }
+    }
     .hub-user .avatar {
       width: 22px; height: 22px; border-radius: 50%; flex: none;
       background: var(--ant-primary-bg); color: var(--ant-primary-active);
@@ -41,8 +45,8 @@
     .hub-user .dd {
       display: none; position: absolute; right: 0; top: 40px; min-width: 190px;
       background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-split);
-      border-radius: var(--ant-radius-lg); box-shadow: var(--ant-shadow-dropdown);
-      padding: 4px; z-index: var(--ant-z-dropdown);
+      border-radius: var(--radius-2xl); box-shadow: var(--shadow-md);
+      padding: 8px; z-index: var(--ant-z-dropdown);
     }
     .hub-user.open .dd, .hub-user:focus-within .dd { display: block; }
     @media (hover: hover) { .hub-user:hover .dd { display: block; } }
@@ -52,7 +56,9 @@
       color: var(--ant-color-text); font-size: var(--ant-font-size-base); white-space: nowrap;
     }
     .hub-user .dd a .ai { color: var(--ant-color-text-tertiary); }
-    .hub-user .dd a:hover { background: rgba(0, 0, 0, .04); text-decoration: none; }
+    @media (hover: hover) {
+      .hub-user .dd a:hover { background: var(--color-dropdown-item-hover-background); text-decoration: none; }
+    }
     .hub-user .dd hr { border: 0; border-top: 1px solid var(--ant-color-split); margin: 4px 8px; }
     /* 移动端导航完全交给设计系统（antd-lite.css 4.7 + cards.js）：
        <=860px .hub-user 按钮变成汉堡、.dd 收成右侧抽屉，断点/动画/遮罩与全站一致。
