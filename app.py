@@ -117,6 +117,16 @@ _SERVICE_DEFS = [
         "accent": "purple",
         "always_visible": True,
     },
+    {
+        "id": "heatmap",
+        "icon": "dashboard",
+        "name": "30城客户热力图",
+        "desc": "TOP 30 城市各区客户分布热力图，标注门店位置",
+        # 静态公网站点，无本地监听端口。登录黄页即可看到，不按可访问系统过滤。
+        "local": "https://m-hero-top30-cities-map-heat.41box.com",
+        "accent": "orange",
+        "always_visible": True,
+    },
     # 2026-10-19：门店管理（stores, :9014）与一客一档（ykyd, :9011）已下线封存，入口移除
 ]
 

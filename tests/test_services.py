@@ -53,6 +53,7 @@ def test_example_config_has_no_archived_hosts():
 
 
 STORE_MAP_URL = "https://storelocation-m-hero.41box.com"
+HEATMAP_URL = "https://m-hero-top30-cities-map-heat.41box.com"
 
 
 def _limited_session(module, apps):
@@ -124,3 +125,64 @@ def test_store_map_health_probes_resolved_url_not_a_local_port(monkeypatch):
 def test_example_config_documents_store_map():
     data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
     assert data["store_map"].rstrip("/") == STORE_MAP_URL
+
+
+def test_heatmap_card_defaults_to_public_site(monkeypatch):
+    module = load_app(monkeypatch)
+    ids = [s["id"] for s in module._SERVICE_DEFS]
+    # 热力图紧随售后网点地图，方便同属公网静态站点的一组卡片排列在一起
+    assert ids.index("heatmap") == ids.index("store_map") + 1
+    svc = module._SERVICE_DEFS[ids.index("heatmap")]
+    assert svc["name"] == "30城客户热力图"
+    assert "TOP 30" in svc["desc"] and "门店" in svc["desc"]
+    assert svc.get("always_visible") is True
+    assert not svc.get("port")
+    assert svc["local"].rstrip("/") == HEATMAP_URL
+    assert svc["accent"] in {"blue", "green", "orange", "red", "purple"}
+    assert svc["icon"] != "shop"
+    sprite = (ROOT / "ds" / "sprite.svg").read_text(encoding="utf-8")
+    assert f'id="i-{svc["icon"]}"' in sprite
+
+
+def test_heatmap_visible_to_logged_in_user_without_app_grant(monkeypatch):
+    module = load_app(monkeypatch, auth="on")
+    module._auth.cfg.require_app = True
+    module._port_open = lambda *a, **k: False
+    module._http_ok = lambda url, timeout=1.2: True
+    client = module.app.test_client()
+    client.set_cookie("mh_hub", _limited_session(module, ["nss"]), domain="hub.test")
+    payload = client.get("/api/status", base_url="http://hub.test").get_json()
+    ids = {s["id"] for s in payload["services"]}
+    assert "heatmap" in ids
+    assert "nss" in ids
+    assert "accident" not in ids
+
+
+def test_heatmap_health_probes_resolved_url_not_a_local_port(monkeypatch):
+    module = load_app(monkeypatch)
+    module._load_public_urls = lambda: {}
+    ports = []
+    urls = []
+    module._port_open = lambda port, *a, **k: ports.append(port) or False
+    module._http_ok = lambda url, timeout=1.2: urls.append(url) or True
+    row = next(r for r in module.probe_services() if r["id"] == "heatmap")
+    assert row["online"] is True
+    assert row["local_up"] is False
+    assert row["url"].rstrip("/") == HEATMAP_URL
+    assert HEATMAP_URL + "/" in urls
+    # 热力图自身不占本地端口，只探其它卡片的端口
+    assert ports == [s["port"] for s in module._SERVICE_DEFS if s.get("port")]
+
+    module._load_public_urls = lambda: {"heatmap": "https://heat.example.test"}
+    urls.clear()
+    module._http_ok = lambda url, timeout=1.2: urls.append(url) or False
+    row = next(r for r in module.probe_services() if r["id"] == "heatmap")
+    assert row["url"] == "https://heat.example.test"
+    assert row["online"] is False
+    assert "https://heat.example.test/" in urls
+    assert HEATMAP_URL + "/" not in urls
+
+
+def test_example_config_documents_heatmap():
+    data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
+    assert data["heatmap"].rstrip("/") == HEATMAP_URL

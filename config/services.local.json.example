@@ -4,5 +4,6 @@
   "district": "https://YOUR_PUBLIC_HOST_FOR_DISTRICT",
   "cleaner": "https://YOUR_PUBLIC_HOST_FOR_CLEANER",
   "nss": "https://YOUR_PUBLIC_HOST_FOR_NSS",
-  "store_map": "https://storelocation-m-hero.41box.com"
+  "store_map": "https://storelocation-m-hero.41box.com",
+  "heatmap": "https://m-hero-top30-cities-map-heat.41box.com"
 }

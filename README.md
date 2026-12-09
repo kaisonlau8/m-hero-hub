@@ -21,6 +21,7 @@
 | 超时机器人统计 | `:5001` |
 | NSS 问卷提醒 | `:9005` |
 | 售后网点地图 | 无本地端口，默认 [https://storelocation-m-hero.41box.com](https://storelocation-m-hero.41box.com) |
+| 30城客户热力图 | 无本地端口，默认 [https://m-hero-top30-cities-map-heat.41box.com](https://m-hero-top30-cities-map-heat.41box.com) |
 
 助手 APP 安装看板已于 2026-09-30 下线（原 `:9006`），黄页不再收录。
 
@@ -29,6 +30,8 @@
 对外跳转 URL 写在**未入库**的 `config/services.local.json`（模板见 `config/services.local.json.example`）。未配置时黄页按钮指向上述本地地址。
 
 售后网点地图是静态站点，本身不做 Casdoor 鉴权。黄页登录后所有账号都能看到这张卡片，不按「可访问系统」勾选过滤。在线状态探测的是实际打开的公网地址（默认 `https://storelocation-m-hero.41box.com`，可用 `store_map` 覆盖），不探测本机端口。
+
+30城客户热力图同为静态站点，登录后所有账号可见；默认指向 `https://m-hero-top30-cities-map-heat.41box.com`，可用 `heatmap` 覆盖，探活同样走实际公网地址。
 
 ## 快速开始
 
