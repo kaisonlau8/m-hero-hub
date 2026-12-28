@@ -34,7 +34,6 @@
         {% if msg %}data-af-toast="success"{% endif %} data-af-toast-text="操作已完成">
   <div class="ant-page-header-heading">
     <h1>账号管理</h1>
-    <div class="ant-page-header-sub">新建账号、开通系统、重置密码与停用（经统一账号服务，全部操作两步确认并写入审计）</div>
     <div class="ant-page-header-meta">当前管理员：{{ actor }}</div>
   </div>
 </header>
@@ -44,7 +43,7 @@
 
 {% if not configured %}
 <div class="ant-card"><div class="ant-card-body">
-  <div class="ant-alert ant-alert-error"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">账号服务未配置（缺少 MHERO_ADMIN_CRED_FILE / MHERO_ADMIN_API_BASE）。</div></div>
+  <div class="ant-alert ant-alert-error"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">账号服务未配置，请联系系统管理员。</div></div>
 </div></div>
 {% else %}
 <!--HUB_STREAM-->

@@ -57,7 +57,7 @@ _SERVICE_DEFS = [
         "id": "accident",
         "icon": "car",
         "name": "事故车提醒",
-        "desc": "DMS 事故维修工单爬取、门店/区域报表与飞书告警",
+        "desc": "事故维修超期跟进与飞书提醒",
         "local": "http://127.0.0.1:9000",
         "port": 9000,
         "health": "/healthz",
@@ -67,7 +67,7 @@ _SERVICE_DEFS = [
         "id": "vip",
         "icon": "safety",
         "name": "VIP 保养提醒",
-        "desc": "保养提醒任务匹配 VIP 清单，飞书卡片通知提醒人",
+        "desc": "VIP 客户保养任务匹配与飞书提醒",
         "local": "http://127.0.0.1:9002",
         "port": 9002,
         "accent": "blue",
@@ -75,8 +75,8 @@ _SERVICE_DEFS = [
     {
         "id": "district",
         "icon": "cloud-download",
-        "name": "DMS 爬取控制台",
-        "desc": "爬取 7 份 DMS 源表、生成区域日报并推送飞书群，管理爬取任务与 DMS 会话",
+        "name": "DMS 数据同步控制台",
+        "desc": "售后业务数据同步与区域日报推送",
         "local": "http://127.0.0.1:9003",
         "port": 9003,
         "accent": "green",
@@ -85,7 +85,7 @@ _SERVICE_DEFS = [
         "id": "report",
         "icon": "bar-chart",
         "name": "区域报表",
-        "desc": "全国与各区域指标总览、分表明细、督导豁免申请与审批、日报导出",
+        "desc": "全国与各区域售后指标总览、明细与豁免审批",
         "local": "http://127.0.0.1:9013",
         "port": 9013,
         "accent": "green",
@@ -94,7 +94,7 @@ _SERVICE_DEFS = [
         "id": "cleaner",
         "icon": "robot",
         "name": "超时机器人统计",
-        "desc": "从企微 SCRM 同步客户群，统计已拉超时提醒机器人与超时触发趋势",
+        "desc": "客户群超时提醒机器人覆盖与响应趋势统计",
         "local": "http://127.0.0.1:5001",
         "port": 5001,
         "accent": "red",
@@ -103,7 +103,7 @@ _SERVICE_DEFS = [
         "id": "nss",
         "icon": "form",
         "name": "NSS 问卷提醒",
-        "desc": "交付 90 天后当天 09:00 私聊门店服务经理和对应督导",
+        "desc": "交付 90 天售后问卷回访提醒",
         "local": "http://127.0.0.1:9005",
         "port": 9005,
         "accent": "blue",
@@ -112,7 +112,7 @@ _SERVICE_DEFS = [
         "id": "contacts",
         "icon": "team",
         "name": "猛士联络人",
-        "desc": "参与考核特约店、服务督导与售后业务负责人通讯录主数据（支持新增、编辑与退网）",
+        "desc": "特约店、服务督导与售后负责人通讯录",
         "local": "http://127.0.0.1:9015",
         "port": 9015,
         "health": "/healthz",
@@ -123,7 +123,7 @@ _SERVICE_DEFS = [
         "id": "store_map",
         "icon": "shop",
         "name": "售后网点地图",
-        "desc": "一网、二网售后网点地图",
+        "desc": "一网、二网售后网点分布地图",
         # 静态公网站点，无本地监听端口。登录黄页即可看到，不按可访问系统过滤。
         "local": "https://storelocation-m-hero.41box.com",
         "accent": "purple",
@@ -133,7 +133,7 @@ _SERVICE_DEFS = [
         "id": "heatmap",
         "icon": "dashboard",
         "name": "30城客户热力图",
-        "desc": "TOP 30 城市各区客户分布热力图，标注门店位置",
+        "desc": "TOP 30 城市客户分布与门店热力图",
         # 静态公网站点，无本地监听端口。登录黄页即可看到，不按可访问系统过滤。
         "local": "https://m-hero-top30-cities-map-heat.41box.com",
         "accent": "orange",
@@ -404,7 +404,7 @@ def accounts_execute():
         return _acct_render(err=str(exc), status=exc.status if exc.status != 404 else 400)
     except CasdoorError as exc:
         svc.audit(actor.name, action, p["name"], f"FAILED: {exc}", ok=False)
-        return _acct_render(err=f"Casdoor 操作失败：{exc}", status=502)
+        return _acct_render(err=f"账号操作失败：{exc}", status=502)
     return redirect("/admin/accounts?msg=" + urllib.parse.quote(f"已完成：{_ACTIONS[action]} {p['name']}"))
 
 
