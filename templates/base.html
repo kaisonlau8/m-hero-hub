@@ -24,7 +24,7 @@
     .hub-user { position: relative; margin-left: auto; }
     .hub-user > button {
       display: inline-flex; align-items: center; gap: 8px;
-      height: 36px; padding: 0 12px;
+      height: 36px; padding: 0 10px 0 12px; line-height: 1;
       background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-border);
       border-radius: var(--radius-2lg); font: var(--type-body-medium); color: var(--color-text-primary); cursor: pointer;
       box-shadow: var(--shadow-xs);
@@ -39,20 +39,21 @@
       display: inline-flex; align-items: center; justify-content: center;
     }
     .hub-user .avatar .ai { font-size: 12px; }
-    .hub-user .n { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hub-user .n { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; }
     .hub-user .ant-tag { flex: none; }
-    .hub-user .dd-caret { order: 2; color: var(--ant-color-text-tertiary); font-size: 10px; }
+    .hub-user .dd-caret { order: 2; color: var(--ant-color-text-tertiary); font-size: 14px; transition: transform var(--ds-motion-mid) var(--ds-motion-ease), color var(--ds-motion-fast) ease; }
+    .hub-user.open .dd-caret { transform: rotate(180deg); color: var(--color-button-ghost-foreground); }
     .hub-user .dd {
-      display: none; position: absolute; right: 0; top: 40px; min-width: 190px;
+      display: none; position: absolute; right: 0; top: 42px; min-width: 196px;
       background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-split);
       border-radius: var(--radius-2xl); box-shadow: var(--shadow-md);
-      padding: 8px; z-index: var(--ant-z-dropdown);
+      padding: 6px; z-index: var(--ant-z-dropdown);
     }
     .hub-user.open .dd, .hub-user:focus-within .dd { display: block; }
     @media (hover: hover) { .hub-user:hover .dd { display: block; } }
     .hub-user .dd a {
       display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-      padding: 5px 12px; min-height: 32px; border-radius: var(--ant-radius-md);
+      padding: 7px 12px; min-height: 36px; line-height: 1.35; border-radius: var(--ant-radius-md);
       color: var(--ant-color-text); font-size: var(--ant-font-size-base); white-space: nowrap;
     }
     .hub-user .dd a .ai { color: var(--ant-color-text-tertiary); }
