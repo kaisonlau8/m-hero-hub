@@ -120,6 +120,17 @@ _SERVICE_DEFS = [
         "always_visible": True,
     },
     {
+        "id": "groups",
+        "icon": "appstore",
+        "name": "门店与用户分群",
+        "desc": "110 家标准门店清洗、客户群与车辆归属及统一门店分群管理",
+        "local": "http://127.0.0.1:9016",
+        "port": 9016,
+        "health": "/healthz",
+        "accent": "purple",
+        "always_visible": True,
+    },
+    {
         "id": "store_map",
         "icon": "shop",
         "name": "售后网点地图",
