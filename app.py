@@ -67,7 +67,7 @@ _SERVICE_DEFS = [
         "id": "vip",
         "icon": "safety",
         "name": "VIP 保养提醒",
-        "desc": "VIP 客户保养任务匹配与飞书提醒",
+        "desc": "VIP 客户保养跟进与飞书提醒",
         "local": "http://127.0.0.1:9002",
         "port": 9002,
         "accent": "blue",
@@ -123,7 +123,7 @@ _SERVICE_DEFS = [
         "id": "groups",
         "icon": "appstore",
         "name": "门店与用户分群",
-        "desc": "110 家标准门店清洗、客户群与车辆归属及统一门店分群管理",
+        "desc": "在网门店名录、客户群归属与门店用户分群管理",
         "local": "http://127.0.0.1:9016",
         "port": 9016,
         "health": "/healthz",
@@ -284,6 +284,18 @@ def index():
 # ---------------------------------------------------------------- 账号管理（仅管理员；经 Casdoor 管理 API，凭据只在服务端）
 _ACTIONS = {"create": "新建账号", "reset_password": "重置密码（管理员设定新密码）", "set_level": "修改身份", "set_apps": "修改可访问系统",
             "set_app_role": "设置系统角色", "set_disabled": "停用 / 启用账号"}
+_AUDIT_ACTION_LABELS = {
+    "create": "新建账号",
+    "bulk_create": "批量新建账号",
+    "reset_password": "重置密码",
+    "set_level": "修改身份",
+    "set_apps": "修改可访问系统",
+    "set_app_role": "设置系统角色",
+    "set_disabled": "停用 / 启用账号",
+    "disable": "停用账号",
+    "enable": "启用账号",
+    "self_password": "修改密码",
+}
 _account_svc = None
 
 
@@ -325,7 +337,7 @@ def _acct_render(msg="", err="", status=200, **extra):
     def producer():
         if svc is not None:
             try:
-                ctx["rows"], ctx["audit"] = svc.snapshot(), svc.recent_audit(30)
+                ctx["rows"], ctx["audit"] = svc.snapshot(), _format_audit_rows(svc.recent_audit(30))
             except Exception as exc:                       # Casdoor down etc: show, do not 500
                 if not ctx["err"]:
                     ctx["late_err"] = f"读取账号失败：{exc}"
@@ -360,6 +372,68 @@ def _app_label(a: str) -> str:
     return APP_LABEL.get(a, a)
 
 
+def _format_apps_text(raw: str) -> str:
+    items = [x.strip() for x in (raw or "").split(",") if x.strip() and x.strip() != "-"]
+    return "、".join(_app_label(a) for a in items) if items else "无"
+
+
+def _format_audit_detail(action: str, detail: str) -> str:
+    text = (detail or "").strip()
+    if not text:
+        return ""
+    if text == "FAILED: wrong current password":
+        return "当前密码不正确"
+    if text.startswith("DENIED: "):
+        return text[len("DENIED: "):].strip()
+    if text.startswith("FAILED: "):
+        return text[len("FAILED: "):].strip()
+    if action == "set_level" and " -> " in text:
+        before, after = [x.strip() for x in text.split(" -> ", 1)]
+        lhs = "无" if before in ("", "-") else _role_label(before)
+        rhs = "无" if after in ("", "-") else _role_label(after)
+        return f"{lhs} → {rhs}"
+    if action == "set_apps" and " -> " in text:
+        before, after = [x.strip() for x in text.split(" -> ", 1)]
+        return f"{_format_apps_text(before)} → {_format_apps_text(after)}"
+    if action == "set_app_role" and ": " in text and " -> " in text:
+        app_id, rest = text.split(": ", 1)
+        before, after = [x.strip() for x in rest.split(" -> ", 1)]
+        lhs = before if before == "跟随统一身份" else _role_label(before)
+        rhs = after if after == "跟随统一身份" else _role_label(after)
+        return f"{_app_label(app_id.strip())}：{lhs} → {rhs}"
+    if action in ("create", "bulk_create") and "level=" in text:
+        prefix, _, tail = text.partition("level=")
+        parts = tail.split()
+        level_val = parts[0] if parts else ""
+        apps_raw = ""
+        for part in parts[1:]:
+            if part.startswith("apps="):
+                apps_raw = part[len("apps="):]
+                break
+        segs = []
+        if prefix.strip():
+            segs.append(prefix.strip())
+        if level_val:
+            segs.append(f"身份：{_role_label(level_val)}")
+        segs.append(f"系统：{_format_apps_text(apps_raw)}")
+        return "；".join(segs) + "（首次登录须改密）"
+    return text
+
+
+def _format_audit_rows(rows: list[dict]) -> list[dict]:
+    out = []
+    for rec in rows or []:
+        if not isinstance(rec, dict):
+            continue
+        act = str(rec.get("action") or "")
+        out.append({
+            **rec,
+            "action_label": _AUDIT_ACTION_LABELS.get(act, act),
+            "detail_text": _format_audit_detail(act, str(rec.get("detail") or "")),
+        })
+    return out
+
+
 @app.post("/admin/accounts/prepare")
 def accounts_prepare():
     actor = _admin_actor()
@@ -376,10 +450,11 @@ def accounts_prepare():
     except AccountError as exc:
         return _acct_render(err=str(exc), status=400)
     token = svc.make_token(actor.name, action, p)
-    summary = {"create": f"新建账号 {p['name']}（{p['display'] or p['name']}），身份 {_role_label(p['level'])}，系统：{', '.join(p['apps']) or '无'}。初始密码由你设定，首次登录强制改密。",
+    apps_zh = "、".join(_app_label(a) for a in p["apps"]) or "无"
+    summary = {"create": f"新建账号 {p['name']}（{p['display'] or p['name']}），身份 {_role_label(p['level'])}，系统：{apps_zh}。初始密码由你设定，首次登录强制改密。",
                "reset_password": f"为 {p['name']} 设定新密码；对方旧登录立即作废，下次登录必须改密。",
                "set_level": f"把 {p['name']} 的身份改为 {_role_label(p['level'])}；对方需要重新登录。",
-               "set_apps": f"把 {p['name']} 可访问的系统改为：{', '.join(p['apps']) or '无'}；对方需要重新登录。",
+               "set_apps": f"把 {p['name']} 可访问的系统改为：{apps_zh}；对方需要重新登录。",
                "set_app_role": f"把 {p['name']} 在「{_app_label(p['app'])}」里的角色设为：{_role_label(p['app_role'])}；对方需要重新登录。",
                "set_disabled": f"{'停用' if p['disabled'] == '1' else '启用'}账号 {p['name']}；{'对方登录立即作废。' if p['disabled'] == '1' else ''}"}[action]
     return _acct_render(confirm={"action": action, "title": _ACTIONS[action], "summary": summary, "params": p, "token": token})

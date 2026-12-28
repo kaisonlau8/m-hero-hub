@@ -121,7 +121,12 @@ def test_accounts_stream_snapshot_after_shell(monkeypatch):
 
         def recent_audit(self, n):
             events.append("audit")
-            return []
+            return [
+                {"ts": "2026-12-28 10:00:00", "actor": "alice", "action": "set_apps", "target": "bob",
+                 "detail": "report,hub -> report,groups,hub", "ok": True},
+                {"ts": "2026-12-28 10:01:00", "actor": "bob", "action": "self_password", "target": "bob",
+                 "detail": "FAILED: wrong current password", "ok": False},
+            ]
 
     module.app.config["ACCOUNT_SERVICE"] = Svc()
     token = module._auth._sign({
@@ -141,6 +146,14 @@ def test_accounts_stream_snapshot_after_shell(monkeypatch):
     assert "创建（下一步确认）" in body
     assert "操作已完成" in body
     assert "alice" in body
+    assert "暂未启用访问拦截" not in body
+    assert "写入审计记录" not in body
+    assert "修改可访问系统" in body
+    assert "区域报表、控制台黄页 → 区域报表、门店与用户分群、控制台黄页" in body
+    assert "当前密码不正确" in body
+    assert "FAILED:" not in body
+    for app_id in ("report", "cleaner", "contacts", "groups", "hub"):
+        assert f'name="apps" value="{app_id}" checked' in body
 
 
 def test_accounts_unconfigured_copy(monkeypatch):

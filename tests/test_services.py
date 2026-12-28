@@ -215,6 +215,8 @@ def test_groups_card_registered_and_always_visible(monkeypatch):
     module._auth.cfg.require_app = True
     svc = next(s for s in module._SERVICE_DEFS if s["id"] == "groups")
     assert svc["name"] == "门店与用户分群"
+    assert svc["desc"] == "在网门店名录、客户群归属与门店用户分群管理"
+    assert "清洗" not in svc["desc"]
     assert svc["port"] == 9016
     assert svc["health"] == "/healthz"
     assert svc.get("always_visible") is True
