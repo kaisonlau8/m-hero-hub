@@ -6,13 +6,13 @@
   <div class="ant-alert-content">
     <div class="ant-alert-title">请确认：{{ confirm.title }}</div>
     <p>{{ confirm.summary }}</p>
-    <form method="post" action="/admin/accounts/execute" style="margin-top:8px">
+    <form method="post" action="/admin/accounts/execute" class="ant-flex" style="margin-top:10px">
       <input type="hidden" name="action" value="{{ confirm.action }}"><input type="hidden" name="token" value="{{ confirm.token }}">
       <input type="hidden" name="name" value="{{ confirm.params.name }}"><input type="hidden" name="display" value="{{ confirm.params.display }}">
       <input type="hidden" name="password" value="{{ confirm.params.password }}"><input type="hidden" name="level" value="{{ confirm.params.level }}">
       <input type="hidden" name="disabled" value="{{ confirm.params.disabled }}"><input type="hidden" name="app" value="{{ confirm.params.app }}"><input type="hidden" name="app_role" value="{{ confirm.params.app_role }}">{% for a in confirm.params.apps %}<input type="hidden" name="apps" value="{{ a }}">{% endfor %}
       <button class="ant-btn ant-btn-primary" id="confirm-go" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-check"/></svg>确认执行</button>
-      <a class="ant-btn" href="/admin/accounts">取消</a>
+      <a class="ant-btn" href="/admin/accounts" data-ds-link="off">取消</a>
     </form>
     <p class="muted" style="margin:6px 0 0">确认后立即生效并写入审计记录；5 分钟内有效。</p>
   </div>
@@ -29,7 +29,7 @@
   <div class="tw ant-table-wrap ant-table-wrap-cards"><table class="ant-table-cards acct-table" id="acct-table"><thead><tr><th data-card-title>账号</th><th>身份</th><th>可访问系统</th><th>系统角色</th><th>状态</th><th>操作</th></tr></thead><tbody>
   {% for r in rows %}<tr data-user="{{ r.name }}">
    <td data-label="账号"><b>{{ r.name }}</b><br><span class="muted">{{ r.display }}</span>{% if r.need_update_password %}<br><span class="ant-tag ant-tag-warning">首次登录需改密</span>{% endif %}</td>
-   <td data-label="身份"><form method="post" action="/admin/accounts/prepare"><input type="hidden" name="action" value="set_level"><input type="hidden" name="name" value="{{ r.name }}">
+   <td data-label="身份"><form class="acct-inline-form" method="post" action="/admin/accounts/prepare"><input type="hidden" name="action" value="set_level"><input type="hidden" name="name" value="{{ r.name }}">
     <select class="ant-select" name="level" aria-label="身份">{% for k,v in levels.items() %}<option value="{{ k }}" {% if r.level==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
     <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存</button></form></td>
    <td data-label="可访问系统">
@@ -50,12 +50,14 @@
       <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存</button></form></details>{% endif %}</td>
    <td data-label="状态">{% if r.disabled %}<span class="ant-tag ant-tag-error">已停用</span>{% else %}<span class="ant-tag ant-tag-success">正常</span>{% endif %}</td>
    <td data-label="操作" class="acct-ops">
+    <div class="acct-ops-wrap">
     <form method="post" action="/admin/accounts/prepare"><input type="hidden" name="action" value="set_disabled"><input type="hidden" name="name" value="{{ r.name }}"><input type="hidden" name="disabled" value="{{ '' if r.disabled else '1' }}">
      <button class="ant-btn ant-btn-sm {{ '' if r.disabled else 'ant-btn-danger' }}" type="submit" {% if r.name==actor and not r.disabled %}disabled title="不能停用自己"{% endif %}>{{ '启用' if r.disabled else '停用' }}</button></form>
     <details class="hub-inline"><summary><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置密码</summary>
      <form method="post" action="/admin/accounts/prepare" autocomplete="off"><input type="hidden" name="action" value="reset_password"><input type="hidden" name="name" value="{{ r.name }}">
       <div class="pw-reset"><input class="ant-input" type="password" name="password" placeholder="新密码（管理员设定）" autocomplete="new-password" minlength="10" required>
-       <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置</button></div></form></details></td>
+       <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置</button></div></form></details>
+    </div></td>
   </tr>{% endfor %}</tbody></table></div></div>
 </div>
 

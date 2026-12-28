@@ -17,10 +17,10 @@
       <span class="hub-ico t-{{ s.accent }}"><svg class="ai" aria-hidden="true"><use href="#i-{{ s.icon }}"/></svg></span>
       <span class="ant-tag {{ 'ant-tag-success' if s.online else 'ant-tag-error' }}" data-role="badge"{% if s.port %} title="本地 :{{ s.port }}"{% endif %}>{{ '在线' if s.online else '离线' }}</span>
     </div>
-    <h3>{{ s.name }}</h3>
+    <h2>{{ s.name }}</h2>
     <p class="hub-desc">{{ s.desc }}</p>
     <span class="hub-open-wrap" data-role="open-wrap" {% if not s.online %}title="服务离线：暂时无法打开，恢复后自动可用"{% endif %}>
-      <a class="ant-btn ant-btn-primary" href="{{ s.url }}" target="_blank" rel="noopener" data-role="open" {% if not s.online %}disabled aria-disabled="true"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-export"/></svg>打开</a>
+      <a class="ant-btn ant-btn-primary" href="{{ s.url }}" target="_blank" rel="noopener" data-role="open" data-ds-link="off" {% if not s.online %}disabled aria-disabled="true"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-export"/></svg>打开</a>
     </span>
   </div>
   {% endfor %}

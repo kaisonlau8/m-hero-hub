@@ -5,26 +5,27 @@
 {% block spin_tip %}正在加载账号…{% endblock %}
 {% block body %}
 <style>
-  /* 账号列表：行内编辑的紧凑控件 */
-  .acct-table td { vertical-align: top; }
-  .acct-table .ant-select { min-width: 96px; }
-  .acct-ops form { display: flex; gap: var(--ant-space-2); flex-wrap: wrap; align-items: center; margin: 0; }
-  details.hub-inline { display: inline-block; }
+  /* 账号列表：行内编辑的紧凑控件（与 28px 小按钮同高同行居中） */
+  .acct-table td { vertical-align: middle; }
+  .acct-table .ant-select { min-width: 96px; height: var(--ant-control-height-sm); padding: 0 26px 0 8px; font-size: var(--ant-font-size-table); }
+  .acct-inline-form { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: center; margin: 0; }
+  .acct-ops-wrap { display: inline-flex; gap: 8px; flex-wrap: nowrap; align-items: center; white-space: nowrap; }
+  .acct-ops form { display: inline-flex; gap: var(--ant-space-2); flex-wrap: wrap; align-items: center; margin: 0; }
+  details.hub-inline { display: inline-block; vertical-align: middle; }
   details.hub-inline > summary {
     display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none;
-    color: #0958d9; font-size: var(--ant-font-size-table); min-height: 28px;
+    color: var(--color-button-ghost-foreground); font-size: var(--ant-font-size-table); min-height: 28px; white-space: nowrap;
   }
   details.hub-inline > summary::-webkit-details-marker { display: none; }
   details.hub-inline > summary:hover { text-decoration: underline; }
   details.hub-inline .hub-inline-body { padding: var(--ant-space-2) 0 2px; }
-  .acct-apps-edit { display: flex; flex-wrap: wrap; gap: var(--ant-space-1) var(--ant-space-3); padding: var(--ant-space-2) 0 2px; }
+  .acct-apps-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ant-space-1) var(--ant-space-3); padding: var(--ant-space-2) 0 2px; }
   .acct-apps-edit .ant-checkbox { min-height: 28px; }
-  .acct-apps-edit .ant-btn { margin-top: var(--ant-space-1); }
   .pw-reset { display: flex; gap: var(--ant-space-2); flex-wrap: wrap; align-items: center; padding: var(--ant-space-2) 0 2px; }
-  .pw-reset .ant-input { width: 200px; max-width: 100%; }
+  .pw-reset .ant-input { width: 200px; max-width: 100%; height: var(--ant-control-height-sm); padding: 0 10px; font-size: var(--ant-font-size-table); }
   @media (max-width: 768px) {
-    .pw-reset .ant-input, .acct-table .ant-select { width: 100%; }
-    .pw-reset, .acct-ops form { width: 100%; }
+    .pw-reset .ant-input, .acct-table .ant-select { width: 100%; height: auto; }
+    .acct-inline-form, .acct-ops-wrap, .pw-reset, .acct-ops form { width: 100%; flex-wrap: wrap; }
     .acct-table .ant-btn { flex: 1 1 auto; }
   }
 </style>
