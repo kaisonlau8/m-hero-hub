@@ -43,7 +43,8 @@ def test_api_status_legacy_probe_paths(monkeypatch):
     module._http_ok = lambda url, timeout=1.2: calls.append(url) or True
     payload = module.app.test_client().get("/api/status").get_json()
     assert all(s["id"] not in ("stores", "ykyd") for s in payload["services"])
-    assert "http://127.0.0.1:9000/" in calls
+    assert "http://127.0.0.1:9000/healthz" in calls
+    assert "http://127.0.0.1:9002/" in calls
     assert not any(":9014" in u or ":9011" in u for u in calls)
 
 

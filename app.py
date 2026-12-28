@@ -60,6 +60,7 @@ _SERVICE_DEFS = [
         "desc": "DMS 事故维修工单爬取、门店/区域报表与飞书告警",
         "local": "http://127.0.0.1:9000",
         "port": 9000,
+        "health": "/healthz",
         "accent": "orange",
     },
     {

@@ -115,7 +115,9 @@
   </script>
   <div class="container">
     {% block body %}{% endblock %}
-    {% block footer %}{% endblock %}
+    {% block footer %}
+    <footer class="ant-page-footer" style="text-align:center">猛士科技 · 交付服务部 · 服务运营 · 刘明轩开发</footer>
+    {% endblock %}
   </div>
   {# 移动端表格卡片化 + 统一汉堡/抽屉行为（cards.js，<=860px，桌面端零影响） #}
   <script>{{ ds_cards()|safe }}</script>
