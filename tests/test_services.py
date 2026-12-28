@@ -186,3 +186,24 @@ def test_heatmap_health_probes_resolved_url_not_a_local_port(monkeypatch):
 def test_example_config_documents_heatmap():
     data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
     assert data["heatmap"].rstrip("/") == HEATMAP_URL
+
+
+def test_contacts_card_registered_and_always_visible(monkeypatch):
+    module = load_app(monkeypatch, auth="on")
+    module._auth.cfg.require_app = True
+    svc = next(s for s in module._SERVICE_DEFS if s["id"] == "contacts")
+    assert svc["name"] == "猛士联络人"
+    assert svc["port"] == 9015
+    assert svc["health"] == "/healthz"
+    assert svc.get("always_visible") is True
+    sprite = (ROOT / "ds" / "sprite.svg").read_text(encoding="utf-8")
+    assert f'id="i-{svc["icon"]}"' in sprite
+    module._port_open = lambda *a, **k: True
+    module._http_ok = lambda url, timeout=1.2: True
+    client = module.app.test_client()
+    client.set_cookie("mh_hub", _limited_session(module, ["nss"]), domain="hub.test")
+    payload = client.get("/api/status", base_url="http://hub.test").get_json()
+    ids = {s["id"] for s in payload["services"]}
+    assert "contacts" in ids
+    data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
+    assert "contacts" in data

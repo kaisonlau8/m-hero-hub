@@ -108,6 +108,17 @@ _SERVICE_DEFS = [
         "accent": "blue",
     },
     {
+        "id": "contacts",
+        "icon": "team",
+        "name": "猛士联络人",
+        "desc": "参与考核特约店、服务督导与售后业务负责人通讯录主数据（支持新增、编辑与退网）",
+        "local": "http://127.0.0.1:9015",
+        "port": 9015,
+        "health": "/healthz",
+        "accent": "blue",
+        "always_visible": True,
+    },
+    {
         "id": "store_map",
         "icon": "shop",
         "name": "售后网点地图",
