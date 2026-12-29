@@ -1,4 +1,4 @@
-{% if late_err %}<div class="ant-alert ant-alert-error" id="flash-late"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ late_err }}</div></div>{% endif %}
+{% if late_err %}<div class="ant-alert ant-alert-error ant-mb-4" id="flash-late"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ late_err }}</div></div>{% endif %}
 
 {% if confirm %}
 <div class="ant-card ant-alert ant-alert-warning" id="confirm-box">
@@ -22,7 +22,7 @@
 <div class="ant-card">
   <div class="ant-card-head"><h2 class="ant-card-head-title">账号列表</h2></div>
   <div class="ant-card-body">
-  <p class="muted">超级管理员拥有全部系统及账号管理权限；只读管理员可查看全部系统数据；督导与用户仅可进入已开通系统。「系统角色」可为单个系统单独指定角色（仍需先勾选可访问系统）。</p>
+  <p class="muted ant-mb-3">超级管理员拥有全部系统及账号管理权限；只读管理员可查看全部系统数据；督导与用户仅可进入已开通系统。「系统角色」可为单个系统单独指定角色（仍需先勾选可访问系统）。</p>
   <div class="tw ant-table-wrap ant-table-wrap-cards"><table class="ant-table-cards acct-table" id="acct-table"><thead><tr><th data-card-title>账号</th><th>身份</th><th>可访问系统</th><th>系统角色</th><th>状态</th><th>操作</th></tr></thead><tbody>
   {% for r in rows %}<tr data-user="{{ r.name }}">
    <td data-label="账号"><b>{{ r.name }}</b><br><span class="muted">{{ r.display }}</span>{% if r.need_update_password %}<br><span class="ant-tag ant-tag-warning">首次登录需改密</span>{% endif %}</td>

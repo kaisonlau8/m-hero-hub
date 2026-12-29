@@ -28,7 +28,8 @@
   details.hub-inline > summary::-webkit-details-marker { display: none; }
   details.hub-inline > summary:hover { text-decoration: underline; }
   details.hub-inline .hub-inline-body { padding: var(--ant-space-2) 0 2px; }
-  .acct-apps-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ant-space-1) var(--ant-space-3); padding: var(--ant-space-2) 0 2px; }
+  details.hub-inline > form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: var(--ant-space-2) 0 2px; margin: 0; }
+  .acct-apps-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ant-space-1) var(--ant-space-3); padding: 0; }
   .acct-apps-edit .ant-checkbox { min-height: 28px; }
   .pw-reset { display: flex; gap: var(--ant-space-2); flex-wrap: wrap; align-items: center; padding: var(--ant-space-2) 0 2px; }
   .pw-reset .ant-input { width: 200px; max-width: 100%; height: var(--ant-control-height-sm); padding: 0 10px; font-size: var(--ant-font-size-table); }
@@ -55,8 +56,8 @@
   </div>
 </header>
 
-{% if msg %}<div class="ant-alert ant-alert-success" role="status"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
-{% if err %}<div class="ant-alert ant-alert-error" id="flash-err"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ err }}</div></div>{% endif %}
+{% if msg %}<div class="ant-alert ant-alert-success ant-mb-4" role="status"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
+{% if err %}<div class="ant-alert ant-alert-error ant-mb-4" id="flash-err"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ err }}</div></div>{% endif %}
 
 {% if not configured %}
 <div class="ant-card"><div class="ant-card-body">
