@@ -79,6 +79,7 @@ _SERVICE_DEFS = [
         "desc": "售后业务数据同步与区域日报推送",
         "local": "http://127.0.0.1:9003",
         "port": 9003,
+        "health": "/healthz",
         "accent": "green",
     },
     {
