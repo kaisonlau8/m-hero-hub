@@ -132,6 +132,16 @@ _SERVICE_DEFS = [
         "always_visible": True,
     },
     {
+        "id": "heroclaw",
+        "icon": "bell",
+        "name": "HeroClaw通知控制台",
+        "desc": "全系统飞书消息通知与待办统一发送、统计与日志",
+        "local": "http://127.0.0.1:9017",
+        "port": 9017,
+        "health": "/healthz",
+        "accent": "blue",
+    },
+    {
         "id": "store_map",
         "icon": "shop",
         "name": "售后网点地图",

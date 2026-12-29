@@ -231,3 +231,25 @@ def test_groups_card_registered_and_always_visible(monkeypatch):
     assert "groups" in ids
     data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
     assert "groups" in data
+
+
+def test_heroclaw_card_registered(monkeypatch):
+    module = load_app(monkeypatch, auth="on")
+    module._auth.cfg.require_app = True
+    svc = next(s for s in module._SERVICE_DEFS if s["id"] == "heroclaw")
+    assert svc["name"] == "HeroClaw通知控制台"
+    assert svc["port"] == 9017
+    assert svc["health"] == "/healthz"
+    sprite = (ROOT / "ds" / "sprite.svg").read_text(encoding="utf-8")
+    assert f'id="i-{svc["icon"]}"' in sprite
+    module._port_open = lambda *a, **k: True
+    module._http_ok = lambda url, timeout=1.2: True
+    client = module.app.test_client()
+    client.set_cookie("mh_hub", _limited_session(module, ["nss"]), domain="hub.test")
+    ids_unauth = {s["id"] for s in client.get("/api/status", base_url="http://hub.test").get_json()["services"]}
+    assert "heroclaw" not in ids_unauth
+    client.set_cookie("mh_hub", _limited_session(module, ["nss", "heroclaw"]), domain="hub.test")
+    ids_auth = {s["id"] for s in client.get("/api/status", base_url="http://hub.test").get_json()["services"]}
+    assert "heroclaw" in ids_auth
+    data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
+    assert "heroclaw" in data
