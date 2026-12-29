@@ -50,7 +50,7 @@
   </div>
   <div class="ant-page-header-meta" id="hub-sync">
     <span class="ant-spin ant-spin-sm ant-spin-spinning ant-spin-inline" id="hub-sync-spin" hidden>{% include "_spin_dots.html" %}</span>
-    <span id="hub-sync-text">状态每 10 秒自动刷新</span>
+    <span id="hub-sync-text"></span>
   </div>
   <div class="ant-page-header-actions">
     <button type="button" class="ant-btn" id="hub-refresh"><svg class="ai" aria-hidden="true"><use href="#i-reload"/></svg>刷新状态</button>
@@ -73,7 +73,7 @@
 
   function setSyncing(on) {
     if (syncSpin) syncSpin.hidden = !on;
-    if (syncText) syncText.textContent = on ? '正在刷新服务状态…' : '状态每 10 秒自动刷新';
+    if (syncText) syncText.textContent = on ? '正在刷新服务状态…' : '';
   }
 
   function applyStatus(d) {
@@ -107,7 +107,7 @@
     setSyncing(true);
     if (manual && window.AntFeedback) AntFeedback.button.loading(refreshBtn, true);
     try {
-      const r = await fetch('/api/status');
+      const r = await fetch('/api/status', { credentials: 'same-origin' });
       if (!r.ok) throw new Error(String(r.status));
       applyStatus(await r.json());
       if (window.AntFeedback) {

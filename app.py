@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
+import re
 import socket
+import threading
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -205,6 +209,14 @@ def _services() -> list[dict]:
     return rows
 
 
+_RE_MOBILE = re.compile(r"^(?:\+?86)?1[3-9]\d{9}$")
+
+
+def _is_phone_str(value: str) -> bool:
+    s = re.sub(r"[\s\-()（）]", "", str(value or "").strip())
+    return bool(_RE_MOBILE.fullmatch(s))
+
+
 def _port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -222,6 +234,13 @@ def _http_ok(url: str, timeout: float = 1.2) -> bool:
         return False
 
 
+_ORIG_PORT_OPEN = _port_open
+_ORIG_HTTP_OK = _http_ok
+_PROBE_CACHE_TTL = 5.0
+_probe_cache_lock = threading.Lock()
+_probe_cache: dict[tuple[tuple[str, str], ...], tuple[float, list[dict]]] = {}
+
+
 def _visible_ids() -> set[str] | None:
     """Which system cards the current account may see. None = all (auth off, or MHERO_AUTH_REQUIRE_APP not enabled).
     Hub only hides cards; each app still enforces 403 itself."""
@@ -236,24 +255,74 @@ def _visible_ids() -> set[str] | None:
 
 
 def probe_services() -> list[dict]:
-    rows = []
     vis = _visible_ids()
-    for svc in _services():
-        # always_visible：登录即可，不看 s.apps（站点本身无鉴权，例如售后网点地图）。
-        if vis is not None and not svc.get("always_visible") and svc["id"] not in vis:
-            continue
+    visible_svcs = [
+        svc
+        for svc in _services()
+        if not (vis is not None and not svc.get("always_visible") and svc["id"] not in vis)
+    ]
+    if not visible_svcs:
+        return []
+
+    use_cache = (
+        not app.config.get("TESTING")
+        and _http_ok is _ORIG_HTTP_OK
+        and _port_open is _ORIG_PORT_OPEN
+    )
+    cache_key = tuple((s["id"], s["url"]) for s in visible_svcs)
+    if use_cache:
+        now = time.monotonic()
+        with _probe_cache_lock:
+            hit = _probe_cache.get(cache_key)
+            if hit and (now - hit[0]) < _PROBE_CACHE_TTL:
+                return [dict(r) for r in hit[1]]
+
+    # 1) 本地端口探活按确定顺序执行（毫秒级，保持测试中端口探活顺序兼容）
+    local_states: dict[int, bool] = {}
+    http_targets: dict[int, str] = {}
+    for idx, svc in enumerate(visible_svcs):
         port = svc.get("port")
-        local_up = _port_open(int(port)) if port else False
+        local_up = bool(_port_open(int(port))) if port else False
+        local_states[idx] = local_up
         if svc.get("health"):
-            # 服务提供专用健康检查（svc["health"]）时以它为准，
-            # 端口监听但依赖异常时仍应显示离线。
-            healthy = _http_ok(svc["local"] + svc["health"])
+            http_targets[idx] = svc["local"] + svc["health"]
         elif not port:
-            # 无本地端口：探活实际打开的地址（公网覆盖或 local 默认），避免假端口永远离线。
-            healthy = _http_ok(svc["url"].rstrip("/") + "/")
+            http_targets[idx] = svc["url"].rstrip("/") + "/"
+        elif not local_up:
+            http_targets[idx] = svc["local"] + "/"
+
+    # 2) HTTP / 公网健康检查并发执行并严格限时，避免串行超时拖垮网关触发 502
+    http_results: dict[int, bool] = {}
+    if http_targets:
+        workers = min(8, len(http_targets))
+        pool = ThreadPoolExecutor(max_workers=workers)
+        fut_to_idx = {pool.submit(_http_ok, url): idx for idx, url in http_targets.items()}
+        try:
+            for fut in as_completed(fut_to_idx, timeout=2.6):
+                idx = fut_to_idx[fut]
+                try:
+                    http_results[idx] = bool(fut.result())
+                except Exception:
+                    http_results[idx] = False
+        except Exception:
+            for fut, idx in fut_to_idx.items():
+                if idx not in http_results:
+                    http_results[idx] = False
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    rows = []
+    for idx, svc in enumerate(visible_svcs):
+        local_up = local_states[idx]
+        if idx in http_targets:
+            healthy = bool(http_results.get(idx, False))
         else:
-            healthy = local_up or _http_ok(svc["local"] + "/")
+            healthy = local_up
         rows.append({**svc, "online": bool(healthy), "local_up": bool(local_up)})
+
+    if use_cache:
+        with _probe_cache_lock:
+            _probe_cache[cache_key] = (time.monotonic(), [dict(r) for r in rows])
     return rows
 
 
@@ -363,15 +432,36 @@ def _acct_render(msg="", err="", status=200, **extra):
     from mhero_auth.core import APP_IDS, APP_LABEL
     from mhero_auth.roles import APP_ROLE_LABEL
     svc = get_account_service()
+    admin_sess = _admin_actor()
+    actor_name = admin_sess.name
+    actor_display = (
+        admin_sess.display
+        if (admin_sess.display and not _is_phone_str(admin_sess.display))
+        else ("" if _is_phone_str(actor_name) else actor_name)
+    ) or "管理员"
     ctx = dict(configured=svc is not None, rows=[], audit=[], msg=msg, err=err, late_err="", levels=LEVELS, app_ids=APP_IDS, app_label=APP_LABEL,
                app_role_label=APP_ROLE_LABEL,
-               actor=_admin_actor().name, require_app=_auth.cfg.require_app, confirm=None)
+               actor=actor_name, actor_display=actor_display, require_app=_auth.cfg.require_app, confirm=None)
     ctx.update(extra)
 
     def producer():
         if svc is not None:
             try:
-                ctx["rows"], ctx["audit"] = svc.snapshot(), _format_audit_rows(svc.recent_audit(30))
+                raw_rows = svc.snapshot()
+                enriched_rows = []
+                name_map: dict[str, str] = {}
+                for row in raw_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    uname = str(row.get("name") or "")
+                    disp = str(row.get("display") or "").strip()
+                    is_ph = _is_phone_str(uname)
+                    clean_disp = disp if (disp and not _is_phone_str(disp)) else ("" if is_ph else uname)
+                    if uname and clean_disp:
+                        name_map[uname] = clean_disp
+                    enriched_rows.append({**row, "is_phone": is_ph, "display_label": clean_disp or "未命名账号"})
+                ctx["rows"] = enriched_rows
+                ctx["audit"] = _format_audit_rows(svc.recent_audit(30), name_map=name_map)
             except Exception as exc:                       # Casdoor down etc: show, do not 500
                 if not ctx["err"]:
                     ctx["late_err"] = f"读取账号失败：{exc}"
@@ -454,14 +544,30 @@ def _format_audit_detail(action: str, detail: str) -> str:
     return text
 
 
-def _format_audit_rows(rows: list[dict]) -> list[dict]:
+def _resolve_audit_person(raw: str, name_map: dict[str, str], *, fallback: str = "用户") -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return "—"
+    if s in name_map:
+        return name_map[s]
+    if _is_phone_str(s):
+        return fallback
+    return s
+
+
+def _format_audit_rows(rows: list[dict], name_map: dict[str, str] | None = None) -> list[dict]:
+    nmap = name_map or {}
     out = []
     for rec in rows or []:
         if not isinstance(rec, dict):
             continue
         act = str(rec.get("action") or "")
+        raw_actor = str(rec.get("actor") or "")
+        raw_target = str(rec.get("target") or "")
         out.append({
             **rec,
+            "actor_label": _resolve_audit_person(raw_actor, nmap, fallback="管理员"),
+            "target_label": _resolve_audit_person(raw_target, nmap, fallback="指定账号"),
             "action_label": _AUDIT_ACTION_LABELS.get(act, act),
             "detail_text": _format_audit_detail(act, str(rec.get("detail") or "")),
         })
@@ -537,7 +643,13 @@ def _self_session():
 
 def _account_render(msg="", err="", status=200):
     s = _self_session()
-    resp = Response(render_template("account.html", display=s.display or s.name, name=s.name, msg=msg, err=err), status=status, mimetype="text/html")
+    is_ph = _is_phone_str(s.name)
+    display_name = (s.display if (s.display and not _is_phone_str(s.display)) else ("" if is_ph else s.name)) or "用户"
+    resp = Response(
+        render_template("account.html", display=display_name, name=s.name, is_phone_account=is_ph, msg=msg, err=err),
+        status=status,
+        mimetype="text/html",
+    )
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -600,7 +712,11 @@ def healthz():
 
 @app.get("/api/status")
 def api_status():
-    return jsonify({"services": probe_services()})
+    try:
+        return jsonify({"services": probe_services()})
+    except Exception:
+        app.logger.exception("api_status probe failed")
+        return jsonify({"services": [], "degraded": True})
 
 
 def main() -> int:

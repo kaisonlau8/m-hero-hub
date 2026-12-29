@@ -18,7 +18,9 @@
   <div class="ant-card-body">
     <div class="ant-descriptions" style="grid-template-columns:none">
       <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">姓名</span><span class="ant-descriptions-item-content" id="acc-display">{{ display }}</span></div>
+      {% if not is_phone_account %}
       <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">账号</span><span class="ant-descriptions-item-content" id="acc-name">{{ name }}</span></div>
+      {% endif %}
     </div>
   </div>
 </div>

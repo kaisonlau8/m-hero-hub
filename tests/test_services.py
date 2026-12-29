@@ -266,3 +266,67 @@ def test_hub_groups_three_core_mid_platforms(monkeypatch):
     assert platform_ids == ["district", "groups", "heroclaw"]
     acct_tpl = (ROOT / "templates" / "accounts_data.html").read_text(encoding="utf-8")
     assert '"heroclaw"' in acct_tpl
+
+
+def test_api_status_concurrent_and_never_502_on_probe_exception(monkeypatch):
+    module = load_app(monkeypatch)
+    module._port_open = lambda *a, **k: False
+
+    def flaky_http(url, timeout=1.2):
+        if "storelocation" in url:
+            raise RuntimeError("simulated upstream failure")
+        return True
+
+    module._http_ok = flaky_http
+    resp = module.app.test_client().get("/api/status")
+    assert resp.status_code == 200
+    svcs = resp.get_json()["services"]
+    assert len(svcs) == len(module._SERVICE_DEFS)
+    sm = next(s for s in svcs if s["id"] == "store_map")
+    assert sm["online"] is False
+    assert any(s["online"] is True for s in svcs)
+
+
+def test_hub_accounts_and_profile_prefer_real_name_and_hide_phones(monkeypatch):
+    import re
+
+    module = load_app(monkeypatch, auth="on")
+
+    class Svc:
+        def snapshot(self):
+            return [
+                {"name": "13800138001", "display": "张超管", "level": "admin", "apps": [], "disabled": False, "need_update_password": False},
+                {"name": "13900139002", "display": "李督导", "level": "supervisor", "apps": ["report", "hub"], "disabled": False, "need_update_password": False},
+            ]
+
+        def recent_audit(self, n):
+            return [
+                {"ts": "2026-12-29 10:00:00", "actor": "13800138001", "action": "set_apps", "target": "13900139002", "detail": "report -> report,groups", "ok": True},
+            ]
+
+    module.app.config["ACCOUNT_SERVICE"] = Svc()
+    tok = module._auth._sign({
+        "app": "hub", "sub": "u1", "name": "13800138001", "dn": "张超管", "em": "",
+        "role": "admin", "exp": time.time() + 3600, "rv": time.time() + 3600,
+        "ap": ["hub"], "ga": True, "iat": time.time(),
+    })
+    c = module.app.test_client()
+    c.set_cookie("mh_hub", tok, domain="hub.test")
+
+    # /account 不展示 11 位手机号，只展示真实姓名
+    r_prof = c.get("/account", base_url="http://hub.test")
+    assert r_prof.status_code == 200
+    prof_html = r_prof.get_data(as_text=True)
+    assert "张超管" in prof_html
+    assert "13800138001" not in prof_html
+
+    # /admin/accounts 表格可见文本与操作记录展示真实姓名、零手机号、零解释段落
+    r_acc = c.get("/admin/accounts", base_url="http://hub.test")
+    assert r_acc.status_code == 200
+    acc_html = r_acc.get_data(as_text=True)
+    visible = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", "", acc_html, flags=re.S | re.I)
+    visible = re.sub(r"<[^>]+>", " ", visible)
+    assert "张超管" in visible and "李督导" in visible
+    assert "13800138001" not in visible and "13900139002" not in visible
+    assert "超级管理员拥有全部系统及账号管理权限" not in visible
+    assert "新账号及重置密码后的账号首次登录须修改密码" not in visible
