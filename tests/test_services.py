@@ -253,3 +253,16 @@ def test_heroclaw_card_registered(monkeypatch):
     assert "heroclaw" in ids_auth
     data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
     assert "heroclaw" in data
+
+
+def test_hub_groups_three_core_mid_platforms(monkeypatch):
+    module = load_app(monkeypatch)
+    module._port_open = lambda *a, **k: True
+    module._http_ok = lambda *a, **k: True
+    html = module.app.test_client().get("/").get_data(as_text=True)
+    assert 'data-group="platform"' in html
+    assert "核心中台" in html and "业务应用" in html and "网点与热力图" in html
+    platform_ids = [s["id"] for s in module._SERVICE_DEFS if s.get("group") == "platform"]
+    assert platform_ids == ["district", "groups", "heroclaw"]
+    acct_tpl = (ROOT / "templates" / "accounts_data.html").read_text(encoding="utf-8")
+    assert '"heroclaw"' in acct_tpl

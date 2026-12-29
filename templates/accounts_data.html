@@ -73,7 +73,7 @@
         <div class="ant-form-item-control"><select class="ant-select" id="nl" name="level">{% for k,v in levels.items() %}<option value="{{ k }}" {% if k=='supervisor' %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div></div>
     </div>
     <div class="ant-form-item"><span class="ant-form-item-label">可访问系统</span>
-      <div class="ant-form-item-control ant-flex" style="gap:var(--ant-space-2) var(--ant-space-4)">{% for a in app_ids %}<label class="ant-checkbox"><input type="checkbox" name="apps" value="{{ a }}" {% if a in ("report","cleaner","contacts","groups","hub") %}checked{% endif %}> {{ app_label[a] }}</label>{% endfor %}</div></div>
+      <div class="ant-form-item-control ant-flex" style="gap:var(--ant-space-2) var(--ant-space-4)">{% for a in app_ids %}<label class="ant-checkbox"><input type="checkbox" name="apps" value="{{ a }}" {% if a in ("report","cleaner","contacts","groups","heroclaw","hub") %}checked{% endif %}> {{ app_label[a] }}</label>{% endfor %}</div></div>
     <div class="ant-flex-right"><button class="ant-btn ant-btn-primary" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>创建（下一步确认）</button></div>
   </form>
   <p class="muted ant-mt-3" style="margin-bottom:0">新账号及重置密码后的账号首次登录须修改密码。</p>

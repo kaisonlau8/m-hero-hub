@@ -55,6 +55,7 @@ _auth = _mhero_auth_init(app, "hub", default_mode="off", public_get_paths=["/hea
 _SERVICE_DEFS = [
     {
         "id": "accident",
+        "group": "business",
         "icon": "car",
         "name": "事故车提醒",
         "desc": "事故维修超期跟进与飞书提醒",
@@ -65,6 +66,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "vip",
+        "group": "business",
         "icon": "safety",
         "name": "VIP 保养提醒",
         "desc": "VIP 客户保养跟进与飞书提醒",
@@ -74,6 +76,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "district",
+        "group": "platform",
         "icon": "cloud-download",
         "name": "DMS 数据同步控制台",
         "desc": "售后业务数据同步与区域日报推送",
@@ -84,6 +87,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "report",
+        "group": "business",
         "icon": "bar-chart",
         "name": "区域报表",
         "desc": "全国与各区域售后指标总览、明细与豁免审批",
@@ -93,6 +97,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "cleaner",
+        "group": "business",
         "icon": "robot",
         "name": "超时机器人统计",
         "desc": "客户群超时提醒机器人覆盖与响应趋势统计",
@@ -102,6 +107,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "nss",
+        "group": "business",
         "icon": "form",
         "name": "NSS 问卷提醒",
         "desc": "交付 90 天售后问卷回访提醒",
@@ -111,6 +117,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "contacts",
+        "group": "business",
         "icon": "team",
         "name": "猛士联络人",
         "desc": "特约店、服务督导与售后负责人通讯录",
@@ -122,6 +129,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "groups",
+        "group": "platform",
         "icon": "appstore",
         "name": "门店与用户分群",
         "desc": "在网门店名录、客户群归属与门店用户分群管理",
@@ -133,6 +141,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "heroclaw",
+        "group": "platform",
         "icon": "bell",
         "name": "HeroClaw通知控制台",
         "desc": "全系统飞书消息通知与待办统一发送、统计与日志",
@@ -143,6 +152,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "store_map",
+        "group": "map",
         "icon": "shop",
         "name": "售后网点地图",
         "desc": "一网、二网售后网点分布地图",
@@ -153,6 +163,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "heatmap",
+        "group": "map",
         "icon": "dashboard",
         "name": "30城客户热力图",
         "desc": "TOP 30 城市客户分布与门店热力图",
@@ -162,6 +173,12 @@ _SERVICE_DEFS = [
         "always_visible": True,
     },
     # 2026-10-19：门店管理（stores, :9014）与一客一档（ykyd, :9011）已下线封存，入口移除
+]
+
+_SERVICE_GROUPS = [
+    ("platform", "核心中台"),
+    ("business", "业务应用"),
+    ("map", "网点与热力图"),
 ]
 
 
@@ -284,10 +301,16 @@ def _streamed_page(template: str, producer, status: int = 200, headers: dict | N
 def index():
     def producer():
         try:
-            return render_template("index_cards.html", services=probe_services())
+            svcs = probe_services()
+            grouped = []
+            for gk, glabel in _SERVICE_GROUPS:
+                items = [s for s in svcs if s.get("group", "business") == gk]
+                if items:
+                    grouped.append({"key": gk, "label": glabel, "services": items})
+            return render_template("index_cards.html", services=svcs, service_groups=grouped)
         except Exception:
             app.logger.exception("probe services failed")
-            return render_template("index_cards.html", services=[], load_err=True)
+            return render_template("index_cards.html", services=[], service_groups=[], load_err=True)
 
     return _streamed_page("index.html", producer)
 
