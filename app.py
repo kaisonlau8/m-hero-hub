@@ -1122,13 +1122,14 @@ def accounts_execute():
                 create_apps = sorted(set(get_role_template_apps(p["level"], _active_policy_path())) | {"hub"})
             svc.create(actor.name, p["name"], p["display"], p["password"], p["level"], create_apps)
             # 保存区域 / 门店绑定及模板跟随策略
-            pol_path = _writable_policy_path()
+            pol_active = _active_policy_path()
             regs = normalize_regions(p.get("regions") or []) if p["level"] == "supervisor" else []
             scodes = normalize_store_codes(p.get("store_codes") or []) if p["level"] == "store" else []
-            tpl_apps = set(get_role_template_apps(p["level"], pol_path))
-            chosen_biz_apps = [a for a in create_apps if a in TEMPLATE_APP_IDS]
-            use_tpl = True if (p["level"] == "admin" or set(chosen_biz_apps) == tpl_apps or not chosen_biz_apps) else False
-            if regs or scodes or (not use_tpl) or _active_policy_path():
+            if pol_active or regs or scodes:
+                pol_path = _writable_policy_path()
+                tpl_apps = set(get_role_template_apps(p["level"], pol_path))
+                chosen_biz_apps = [a for a in create_apps if a in TEMPLATE_APP_IDS]
+                use_tpl = True if (p["level"] == "admin" or set(chosen_biz_apps) == tpl_apps or not chosen_biz_apps) else False
                 try:
                     save_account_binding(
                         pol_path,
