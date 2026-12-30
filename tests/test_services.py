@@ -358,6 +358,8 @@ def test_hub_portal_search_hits_groups_owner_vehicle_cohorts_and_js_valid(monkey
 
     # 2) 首页 HTML 含搜索输入框与 data-keywords，严守 AGENTS.md（零副标题、零倒三角），且内联脚本通过 node --check
     html = c.get("/").get_data(as_text=True)
+    assert ".hub-card[hidden], .hub-section[hidden], #hub-search-empty[hidden]" in html
+    assert "display: none !important;" in html
     body_html = html.split("<body", 1)[1]
     assert 'id="hub-search"' in body_html
     assert 'data-keywords="' in body_html

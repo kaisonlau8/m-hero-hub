@@ -21,6 +21,7 @@
   @media (max-width: 768px) { .hub-grid { grid-template-columns: 1fr; } }
 
   .hub-card { display: flex; flex-direction: column; min-height: 176px; transition: border-color .15s, box-shadow .15s; }
+  .hub-card[hidden], .hub-section[hidden], #hub-search-empty[hidden], #hub-sync-spin[hidden] { display: none !important; }
   @media (hover: hover) {
     .hub-card:hover { border-color: var(--color-border-button-hover); box-shadow: var(--shadow-sm); }
   }
