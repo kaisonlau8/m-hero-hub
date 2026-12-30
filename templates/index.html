@@ -41,7 +41,11 @@
   .hub-open-wrap { display: inline-flex; }
   .hub-open-wrap .ant-btn { min-width: 96px; }
   #hub-sync { display: inline-flex; align-items: center; gap: 8px; }
-  @media (max-width: 768px) { .hub-open-wrap, .hub-open-wrap .ant-btn { width: 100%; } }
+  .hub-search-input { width: 280px; max-width: 100%; height: 36px; }
+  @media (max-width: 768px) {
+    .hub-search-input { width: 100%; }
+    .hub-open-wrap, .hub-open-wrap .ant-btn { width: 100%; }
+  }
 </style>
 
 <header class="ant-page-header">
@@ -52,7 +56,8 @@
     <span class="ant-spin ant-spin-sm ant-spin-spinning ant-spin-inline" id="hub-sync-spin" hidden>{% include "_spin_dots.html" %}</span>
     <span id="hub-sync-text"></span>
   </div>
-  <div class="ant-page-header-actions">
+  <div class="ant-page-header-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+    <input type="search" id="hub-search" class="ant-input hub-search-input" aria-label="搜索系统或功能" placeholder="搜索系统或功能（如：车主档案、车辆档案、用户分群）" autocomplete="off">
     <button type="button" class="ant-btn" id="hub-refresh"><svg class="ai" aria-hidden="true"><use href="#i-reload"/></svg>刷新状态</button>
   </div>
 </header>
@@ -69,7 +74,40 @@
   const syncText = document.getElementById('hub-sync-text');
   const syncSpin = document.getElementById('hub-sync-spin');
   const refreshBtn = document.getElementById('hub-refresh');
+  const searchInput = document.getElementById('hub-search');
   let inflight = false;
+
+  function applySearchFilter() {
+    if (!searchInput) return;
+    const raw = (searchInput.value || '').trim().toLowerCase();
+    const terms = raw ? raw.split(/\s+/).filter(Boolean) : [];
+    const sections = document.querySelectorAll('.hub-section');
+    let visibleTotal = 0;
+    sections.forEach((sec) => {
+      const cards = sec.querySelectorAll('.hub-card[data-id]');
+      let secVisible = 0;
+      cards.forEach((card) => {
+        const hay = [
+          (card.querySelector('h2') || {}).textContent || '',
+          (card.querySelector('.hub-desc') || {}).textContent || '',
+          card.getAttribute('data-keywords') || ''
+        ].join(' ').toLowerCase();
+        const hit = terms.length === 0 || terms.every((t) => hay.indexOf(t) >= 0);
+        card.hidden = !hit;
+        if (hit) {
+          secVisible += 1;
+          visibleTotal += 1;
+        }
+      });
+      sec.hidden = (cards.length > 0 && secVisible === 0);
+      const badge = sec.querySelector('.hub-section-count');
+      if (badge) badge.textContent = String(secVisible);
+    });
+    const emptyEl = document.getElementById('hub-search-empty');
+    if (emptyEl) emptyEl.hidden = !(terms.length > 0 && visibleTotal === 0);
+  }
+
+  if (searchInput) searchInput.addEventListener('input', applySearchFilter);
 
   function setSyncing(on) {
     if (syncSpin) syncSpin.hidden = !on;

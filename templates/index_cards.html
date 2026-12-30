@@ -15,7 +15,7 @@
     <h2 class="hub-section-title">{{ grp.label }}<span class="hub-section-count">{{ grp.services|length }}</span></h2>
     <div class="hub-grid">
       {% for s in grp.services %}
-      <div class="card hub-card" data-id="{{ s.id }}">
+      <div class="card hub-card" data-id="{{ s.id }}" data-keywords="{{ (s.keywords or [])|join(' ') }}">
         <div class="hub-card-top">
           <span class="hub-ico t-{{ s.accent }}"><svg class="ai" aria-hidden="true"><use href="#i-{{ s.icon }}"/></svg></span>
           <span class="ant-tag {{ 'ant-tag-success' if s.online else 'ant-tag-error' }}" data-role="badge">{{ '在线' if s.online else '离线' }}</span>
@@ -31,3 +31,9 @@
   </section>
   {% endfor %}
 </div>
+<div class="ant-card" id="hub-search-empty" hidden><div class="ant-card-body">
+  <div class="ant-empty">
+    <div class="ant-empty-image"><svg class="ai" aria-hidden="true"><use href="#i-inbox"/></svg></div>
+    <div class="ant-empty-title">未找到匹配的系统入口</div>
+  </div>
+</div></div>

@@ -63,6 +63,7 @@ _SERVICE_DEFS = [
         "icon": "car",
         "name": "事故车提醒",
         "desc": "事故维修超期跟进与飞书提醒",
+        "keywords": ["事故车", "在修", "超期", "工单", "提醒"],
         "local": "http://127.0.0.1:9000",
         "port": 9000,
         "health": "/healthz",
@@ -74,6 +75,7 @@ _SERVICE_DEFS = [
         "icon": "safety",
         "name": "VIP 保养提醒",
         "desc": "VIP 客户保养跟进与飞书提醒",
+        "keywords": ["VIP", "保养", "招揽", "大客户"],
         "local": "http://127.0.0.1:9002",
         "port": 9002,
         "accent": "blue",
@@ -84,6 +86,7 @@ _SERVICE_DEFS = [
         "icon": "cloud-download",
         "name": "DMS 数据同步控制台",
         "desc": "售后业务数据同步与区域日报推送",
+        "keywords": ["DMS", "数据同步", "区域日报"],
         "local": "http://127.0.0.1:9003",
         "port": 9003,
         "health": "/healthz",
@@ -95,6 +98,7 @@ _SERVICE_DEFS = [
         "icon": "bar-chart",
         "name": "区域报表",
         "desc": "全国与各区域售后指标总览、明细与豁免审批",
+        "keywords": ["区域报表", "售后指标", "豁免审批", "首保", "续保"],
         "local": "http://127.0.0.1:9013",
         "port": 9013,
         "accent": "green",
@@ -105,6 +109,7 @@ _SERVICE_DEFS = [
         "icon": "robot",
         "name": "企业微信管理",
         "desc": "客户群管理、客户群归属、拉群覆盖、超时提醒统计与评分",
+        "keywords": ["企业微信", "客户群", "客户群归属", "超时提醒", "拉群周报"],
         "local": "http://127.0.0.1:5001",
         "port": 5001,
         "accent": "red",
@@ -115,6 +120,7 @@ _SERVICE_DEFS = [
         "icon": "form",
         "name": "NSS 问卷提醒",
         "desc": "交付 90 天售后问卷回访提醒",
+        "keywords": ["NSS", "问卷", "回访", "满意度"],
         "local": "http://127.0.0.1:9005",
         "port": 9005,
         "accent": "blue",
@@ -125,6 +131,7 @@ _SERVICE_DEFS = [
         "icon": "team",
         "name": "猛士联络人",
         "desc": "特约店、服务督导与售后负责人通讯录",
+        "keywords": ["联络人", "通讯录", "服务督导", "门店负责人"],
         "local": "http://127.0.0.1:9015",
         "port": 9015,
         "health": "/healthz",
@@ -136,7 +143,8 @@ _SERVICE_DEFS = [
         "group": "platform",
         "icon": "appstore",
         "name": "门店与用户分群",
-        "desc": "在网门店名录、门店关联与门店用户分群管理",
+        "desc": "在网门店名录、门店关联、车主档案、车辆档案与用户分群",
+        "keywords": ["门店名录", "门店关联", "车主档案", "车辆档案", "用户分群", "门店分群"],
         "local": "http://127.0.0.1:9016",
         "port": 9016,
         "health": "/healthz",
@@ -149,6 +157,7 @@ _SERVICE_DEFS = [
         "icon": "bell",
         "name": "HeroClaw通知控制台",
         "desc": "全系统飞书消息通知与待办统一发送、统计与日志",
+        "keywords": ["HeroClaw", "通知控制台", "飞书通知", "飞书待办", "日志"],
         "local": "http://127.0.0.1:9017",
         "port": 9017,
         "health": "/healthz",
@@ -160,6 +169,7 @@ _SERVICE_DEFS = [
         "icon": "shop",
         "name": "售后网点地图",
         "desc": "一网、二网售后网点分布地图",
+        "keywords": ["网点地图", "一网", "二网", "门店分布"],
         # 静态公网站点，无本地监听端口。登录黄页即可看到，不按可访问系统过滤。
         "local": "https://storelocation-m-hero.41box.com",
         "accent": "purple",
@@ -171,6 +181,7 @@ _SERVICE_DEFS = [
         "icon": "dashboard",
         "name": "30城客户热力图",
         "desc": "TOP 30 城市客户分布与门店热力图",
+        "keywords": ["热力图", "30城", "城市客户分布"],
         # 静态公网站点，无本地监听端口。登录黄页即可看到，不按可访问系统过滤。
         "local": "https://m-hero-top30-cities-map-heat.41box.com",
         "accent": "orange",
@@ -207,6 +218,27 @@ def _services() -> list[dict]:
         url = public.get(svc["id"]) or svc["local"]
         rows.append({**svc, "url": url})
     return rows
+
+
+def search_services(query: str, services: list[dict] | None = None) -> list[dict]:
+    """按系统名称、描述或关键词检索门户服务卡片。"""
+    items = list(_services() if services is None else services)
+    q = str(query or "").strip().casefold()
+    if not q:
+        return items
+    terms = [t for t in q.split() if t]
+    matched = []
+    for svc in items:
+        hay = " ".join(
+            [
+                str(svc.get("name") or ""),
+                str(svc.get("desc") or ""),
+                " ".join(str(k) for k in (svc.get("keywords") or [])),
+            ]
+        ).casefold()
+        if all(t in hay for t in terms):
+            matched.append(svc)
+    return matched
 
 
 _RE_MOBILE = re.compile(r"^(?:\+?86)?1[3-9]\d{9}$")
@@ -713,7 +745,11 @@ def healthz():
 @app.get("/api/status")
 def api_status():
     try:
-        return jsonify({"services": probe_services()})
+        q = (request.args.get("q") or "").strip()
+        svcs = probe_services()
+        if q:
+            svcs = search_services(q, svcs)
+        return jsonify({"services": svcs})
     except Exception:
         app.logger.exception("api_status probe failed")
         return jsonify({"services": [], "degraded": True})

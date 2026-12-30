@@ -215,8 +215,12 @@ def test_groups_card_registered_and_always_visible(monkeypatch):
     module._auth.cfg.require_app = True
     svc = next(s for s in module._SERVICE_DEFS if s["id"] == "groups")
     assert svc["name"] == "门店与用户分群"
-    assert svc["desc"] == "在网门店名录、门店关联与门店用户分群管理"
+    assert svc["desc"] == "在网门店名录、门店关联、车主档案、车辆档案与用户分群"
     assert "清洗" not in svc["desc"] and "客户群归属" not in svc["desc"]
+    for kw in ("车主档案", "车辆档案", "用户分群"):
+        assert kw in (svc.get("keywords") or [])
+        hits = module.search_services(kw)
+        assert any(item["id"] == "groups" for item in hits)
     cleaner = next(s for s in module._SERVICE_DEFS if s["id"] == "cleaner")
     assert cleaner["name"] == "企业微信管理"
     assert "客户群归属" in cleaner["desc"]
@@ -334,3 +338,37 @@ def test_hub_accounts_and_profile_prefer_real_name_and_hide_phones(monkeypatch):
     assert "13800138001" not in visible and "13900139002" not in visible
     assert "超级管理员拥有全部系统及账号管理权限" not in visible
     assert "新账号及重置密码后的账号首次登录须修改密码" not in visible
+
+
+def test_hub_portal_search_hits_groups_owner_vehicle_cohorts_and_js_valid(monkeypatch, tmp_path):
+    import re
+    import subprocess
+
+    module = load_app(monkeypatch)
+    module._port_open = lambda *a, **k: True
+    module._http_ok = lambda *a, **k: True
+    c = module.app.test_client()
+
+    # 1) /api/status?q=... 支持按「车主档案」「车辆档案」「用户分群」精确命中 groups
+    for kw in ("车主档案", "车辆档案", "用户分群"):
+        resp = c.get(f"/api/status?q={kw}")
+        assert resp.status_code == 200
+        ids = [s["id"] for s in resp.get_json()["services"]]
+        assert "groups" in ids, f"keyword {kw} did not match groups: {ids}"
+
+    # 2) 首页 HTML 含搜索输入框与 data-keywords，严守 AGENTS.md（零副标题、零倒三角），且内联脚本通过 node --check
+    html = c.get("/").get_data(as_text=True)
+    body_html = html.split("<body", 1)[1]
+    assert 'id="hub-search"' in body_html
+    assert 'data-keywords="' in body_html
+    assert "车主档案" in body_html and "车辆档案" in body_html and "用户分群" in body_html
+    assert "ant-page-header-sub" not in body_html
+    assert "▼" not in body_html and "▾" not in body_html
+
+    scripts = re.findall(r"<script(?![^>]*src=)[^>]*>(.*?)</script>", html, flags=re.S | re.I)
+    assert scripts
+    for idx, src in enumerate(scripts):
+        js_path = tmp_path / f"hub_inline_{idx}.js"
+        js_path.write_text(src, encoding="utf-8")
+        proc = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
