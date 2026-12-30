@@ -13,12 +13,7 @@
   <style>{{ ds_css()|safe }}</style>
   <style>{{ ds_feedback_css()|safe }}</style>
   <style>
-    /* ---- hub 专属微调（通用样式一律在 design-system/antd-lite.css） ---- */
-    /* 顶栏内层与正文 .container 同宽同内边距（桌面 1280 / 24px），左右边缘对齐；
-       <=640px / <=360px 跟随 .container 收紧到 16 / 12px */
-    .ant-header .in { max-width: 1280px; padding: 0 var(--ant-space-5); }
-    @media (max-width: 640px) { .ant-header .in { padding: 0 var(--ant-space-4); } }
-    @media (max-width: 360px) { .ant-header .in { padding: 0 var(--ant-space-3); } }
+    /* ---- hub 专属微调（1360px / 24px / 56px 全站骨架由 design-system/antd-lite.css 统一提供） ---- */
     .hub-crumb { font-size: var(--ant-font-size-table); color: var(--ant-color-text-tertiary); white-space: nowrap; }
     /* 顶栏右侧用户下拉（保留黄页自己的 .hub-user 结构）。 */
     .hub-user { position: relative; margin-left: auto; }
@@ -41,10 +36,11 @@
     .hub-user .avatar .ai { font-size: 12px; }
     .hub-user .n { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; }
     .hub-user .ant-tag { flex: none; }
-    .hub-user .dd-caret { order: 2; color: var(--ant-color-text-tertiary); font-size: 14px; transition: transform var(--ds-motion-mid) var(--ds-motion-ease), color var(--ds-motion-fast) ease; }
+    .hub-user .hub-scope-tag { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hub-user .dd-caret { order: 2; color: var(--ant-color-text-tertiary); font-size: 13px; transition: transform var(--ds-motion-mid) var(--ds-motion-ease), color var(--ds-motion-fast) ease; }
     .hub-user.open .dd-caret { transform: rotate(180deg); color: var(--color-button-ghost-foreground); }
     .hub-user .dd {
-      display: none; position: absolute; right: 0; top: 42px; min-width: 196px;
+      display: none; position: absolute; right: 0; top: calc(100% + 6px); min-width: 196px;
       background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-split);
       border-radius: var(--radius-2xl); box-shadow: var(--shadow-md);
       padding: 6px; z-index: var(--ant-z-dropdown);
@@ -64,7 +60,7 @@
     /* 移动端导航完全交给设计系统（antd-lite.css 4.7 + cards.js）：
        <=860px .hub-user 按钮变成汉堡、.dd 收成右侧抽屉，断点/动画/遮罩与全站一致。
        页面脚本只负责桌面下拉的开合，开合的 aria 同步由 cards.js 捕获阶段补齐。 */
-    @media (max-width: 1080px) { .hub-user .n { max-width: 96px; } }
+    @media (max-width: 1080px) { .hub-user .n { max-width: 96px; } .hub-user .hub-scope-tag { display: none; } }
     @media (max-width: 860px) {
       .hub-crumb { display: none; }
       .hub-user > button { background: var(--ant-color-bg-container); border-color: var(--ant-color-border); }
@@ -88,19 +84,21 @@
     <a class="brand" href="/"><img class="brand-logo" src="/ds/brand/logo-blue.png" srcset="/ds/brand/logo-blue@2x.png 2x" alt="猛士" height="28"><span class="brand-name">猛士服务运营</span></a>
     <span class="hub-crumb">{% block crumb %}控制台黄页{% endblock %}</span>
     {% if mhero_user and mhero_user.via == 'session' %}
+    {% set _u_scope = hub_user_scope_badge(mhero_user) %}
     {# 顶栏内建用户下拉（data-mhero-userbar 标记可避免 userbar 注入器重复注入同一功能）。
        桌面端用这个下拉；<=860px 由设计系统把按钮画成汉堡、下拉收成右侧抽屉（antd-lite 4.7）。 #}
     <div class="hub-user" data-mhero-userbar="1">
       <button type="button" aria-haspopup="true" aria-expanded="false">
         <span class="avatar"><svg class="ai" aria-hidden="true"><use href="#i-user"/></svg></span>
-        <span class="n">{{ mhero_user.display or mhero_user.name }}</span>
-        <span class="ant-tag {{ 'ant-tag-processing' if mhero_user.role == 'admin' }}">{{ {'admin': '超级管理员', 'readonly_admin': '只读管理员', 'supervisor': '督导', 'user': '用户'}.get(mhero_user.role, mhero_user.role) }}</span>
-        <svg class="ai dd-caret" aria-hidden="true"><use href="#i-caret-down"/></svg>
+        <span class="n">{{ hub_user_display(mhero_user) }}</span>
+        <span class="ant-tag {{ 'ant-tag-processing' if mhero_user.role == 'admin' }}">{{ hub_role_label(mhero_user.role) }}</span>
+        {% if _u_scope[0] %}<span class="ant-tag {{ _u_scope[1] }} hub-scope-tag" title="{{ _u_scope[0] }}">{{ _u_scope[0] }}</span>{% endif %}
+        <svg class="ai dd-caret" aria-hidden="true"><use href="#i-down"/></svg>
       </button>
       <div class="dd" role="menu">
         <a id="mhero-account-link" href="/account"><svg class="ai" aria-hidden="true"><use href="#i-setting"/></svg>账号设置</a>
         {% if mhero_user.role == 'admin' and mhero_user.ga %}
-        <a id="accounts-link" href="/admin/accounts"><svg class="ai" aria-hidden="true"><use href="#i-team"/></svg>账号管理</a>
+        <a id="accounts-link" href="/admin/accounts"><svg class="ai" aria-hidden="true"><use href="#i-team"/></svg>权限与账号管理</a>
         {% endif %}
         <hr>
         <a id="mhero-logout-link" href="/_auth/logout"><svg class="ai" aria-hidden="true"><use href="#i-logout"/></svg>退出登录</a>

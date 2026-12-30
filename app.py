@@ -136,7 +136,6 @@ _SERVICE_DEFS = [
         "port": 9015,
         "health": "/healthz",
         "accent": "blue",
-        "always_visible": True,
     },
     {
         "id": "groups",
@@ -149,7 +148,6 @@ _SERVICE_DEFS = [
         "port": 9016,
         "health": "/healthz",
         "accent": "purple",
-        "always_visible": True,
     },
     {
         "id": "heroclaw",
@@ -249,6 +247,144 @@ def _is_phone_str(value: str) -> bool:
     return bool(_RE_MOBILE.fullmatch(s))
 
 
+def _active_policy_path() -> str:
+    explicit = app.config.get("POLICY_FILE")
+    if explicit:
+        return str(explicit)
+    eff = getattr(_auth.cfg, "effective_policy_file", "")
+    if eff:
+        return str(eff)
+    from mhero_auth.policy import policy_path
+    return str(policy_path() or "")
+
+
+def _writable_policy_path() -> str:
+    return _active_policy_path() or str(ROOT / "config" / "permissions-policy.json")
+
+
+def _safe_display_name(uname: str, display: str = "", name_map: dict[str, str] | None = None, *, fallback: str = "用户") -> str:
+    d = str(display or "").strip()
+    if d and not _is_phone_str(d):
+        return d
+    u = str(uname or "").strip()
+    if name_map:
+        mapped = name_map.get(u) or name_map.get(u.lower())
+        if mapped and not _is_phone_str(mapped):
+            return mapped
+    if u:
+        try:
+            from mhero_auth.policy import resolve_name_by_phone
+            resolved = resolve_name_by_phone(u)
+            if resolved and not _is_phone_str(resolved):
+                return resolved
+        except Exception:
+            pass
+    if u and not _is_phone_str(u):
+        return u
+    return fallback
+
+
+def _hub_user_display(u) -> str:
+    if not u:
+        return "用户"
+    return _safe_display_name(getattr(u, "name", ""), getattr(u, "display", ""), fallback="用户")
+
+
+def _hub_role_label(role: str) -> str:
+    from mhero_auth.roles import ROLE_LABEL
+    return ROLE_LABEL.get(str(role or ""), str(role or ""))
+
+
+def _hub_user_scope_badge(u) -> tuple[str, str]:
+    """Return (label, tone_class) for top-right .hub-user pill."""
+    if not u:
+        return ("", "")
+    role = str(getattr(u, "role", "") or "")
+    if role == "readonly_admin":
+        return ("全国只读", "")
+    if role == "supervisor":
+        regs = tuple(getattr(u, "regions", ()) or ())
+        if not regs:
+            return ("未绑定区域", "ant-tag-warning")
+        lbl = "、".join(regs[:2]) + (f"等{len(regs)}区" if len(regs) > 2 else "")
+        return (lbl, "ant-tag-success")
+    if role == "store":
+        codes = tuple(getattr(u, "store_codes", ()) or ())
+        names = tuple(getattr(u, "store_names", ()) or ())
+        if not codes:
+            return ("未绑定门店", "ant-tag-error")
+        if len(codes) == 1:
+            nm = (names[0] if names else codes[0]).replace("猛士汽车", "")
+            return (nm, "ant-tag-warning")
+        return (f"{len(codes)} 家门店", "ant-tag-warning")
+    return ("", "")
+
+
+app.jinja_env.globals["hub_user_display"] = _hub_user_display
+app.jinja_env.globals["hub_role_label"] = _hub_role_label
+app.jinja_env.globals["hub_user_scope_badge"] = _hub_user_scope_badge
+
+
+def _load_all_stores() -> list[dict[str, str]]:
+    """Load standard store catalog (110 stores) for the store multi-picker in Permission Center."""
+    stores_out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    try:
+        from mhero_auth.store_groups import list_stores as sg_list_stores
+        for item in sg_list_stores() or []:
+            if not isinstance(item, dict):
+                continue
+            code = str(item.get("store_code") or item.get("code") or "").strip().upper()
+            name = str(item.get("store_name") or item.get("name") or "").strip()
+            if not code or code in seen:
+                continue
+            seen.add(code)
+            stores_out.append({
+                "code": code,
+                "name": name or code,
+                "region": str(item.get("region") or "").strip(),
+                "city": str(item.get("city") or "").strip(),
+            })
+    except Exception:
+        pass
+    if not stores_out:
+        candidates = []
+        env_p = (os.getenv("MHERO_CONTACTS_EXPORT_PATH") or "").strip()
+        if env_p:
+            candidates.append(Path(env_p))
+        candidates.extend([
+            Path("/home/ubuntu/m-hero-run/data/contacts/store_directory.json"),
+            ROOT.parent / "m-hero-contacts" / "data" / "store_directory.json",
+        ])
+        for cand in candidates:
+            if not cand.is_file():
+                continue
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+                for item in (raw.get("stores") or []) if isinstance(raw, dict) else []:
+                    if not isinstance(item, dict):
+                        continue
+                    if str(item.get("status") or "active").lower() == "retired":
+                        continue
+                    code = str(item.get("code") or item.get("store_code") or "").strip().upper()
+                    name = str(item.get("name") or item.get("store_name") or "").strip()
+                    if not code or code in seen:
+                        continue
+                    seen.add(code)
+                    stores_out.append({
+                        "code": code,
+                        "name": name or code,
+                        "region": str(item.get("region") or "").strip(),
+                        "city": str(item.get("city") or "").strip(),
+                    })
+                if stores_out:
+                    break
+            except Exception:
+                continue
+    stores_out.sort(key=lambda x: (x["region"], x["name"], x["code"]))
+    return stores_out
+
+
 def _port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -274,15 +410,23 @@ _probe_cache: dict[tuple[tuple[str, str], ...], tuple[float, list[dict]]] = {}
 
 
 def _visible_ids() -> set[str] | None:
-    """Which system cards the current account may see. None = all (auth off, or MHERO_AUTH_REQUIRE_APP not enabled).
+    """Which system cards the current account may see. None = all (auth off, or neither require_app nor policy file enabled).
     Hub only hides cards; each app still enforces 403 itself."""
-    if not _auth.cfg.require_app or _auth.effective_mode() != "on":
+    if _auth.effective_mode() != "on":
+        return None
+    from mhero_auth.policy import policy_file_exists
+    has_pol = policy_file_exists(_active_policy_path())
+    if not _auth.cfg.require_app and not has_pol:
         return None
     s = getattr(g, "mhero_session", None)
     if s is None or s.via != "session":
         return None if s is not None else set()
-    if s.ga or getattr(s, "gr", False):
-        return None                 # global super / read-only admin: every system
+    if s.ga:
+        return None                 # global super admin: every system
+    if has_pol:
+        return set(s.apps)          # real-time effective apps from permissions-policy.json
+    if getattr(s, "gr", False):
+        return None                 # legacy mode without policy file: global read-only admin sees all
     return set(s.apps)
 
 
@@ -416,7 +560,7 @@ def index():
     return _streamed_page("index.html", producer)
 
 
-# ---------------------------------------------------------------- 账号管理（仅管理员；经 Casdoor 管理 API，凭据只在服务端）
+# ---------------------------------------------------------------- 权限与账号管理（仅管理员；经 Casdoor 管理 API + permissions-policy.json）
 _ACTIONS = {"create": "新建账号", "reset_password": "重置密码（管理员设定新密码）", "set_level": "修改身份", "set_apps": "修改可访问系统",
             "set_app_role": "设置系统角色", "set_disabled": "停用 / 启用账号"}
 _AUDIT_ACTION_LABELS = {
@@ -430,6 +574,15 @@ _AUDIT_ACTION_LABELS = {
     "disable": "停用账号",
     "enable": "启用账号",
     "self_password": "修改密码",
+    "update_template": "更新角色权限模板",
+    "update_binding": "更新账号权限与范围",
+}
+_ROLE_SCOPE_BADGE = {
+    "admin": ("全国全读写", "processing"),
+    "readonly_admin": ("全国只读", "default"),
+    "supervisor": ("本区可写", "success"),
+    "store": ("仅本店只读", "warning"),
+    "user": ("仅汇总只读", "default"),
 }
 _account_svc = None
 
@@ -459,21 +612,102 @@ def _admin_actor():
     return s
 
 
+def _compute_account_scope(
+    level: str,
+    effective_regions: tuple[str, ...],
+    store_codes: tuple[str, ...],
+    store_names: tuple[str, ...],
+) -> tuple[str, str, str]:
+    """Return (scope_label, scope_tone, scope_title) for account directory display."""
+    if level == "admin":
+        return ("全国全读写", "processing", "全平台读写与系统配置权限")
+    if level == "readonly_admin":
+        return ("全国只读", "default", "全平台全量明细与配置只读，零写入")
+    if level == "supervisor":
+        if effective_regions:
+            short = "、".join(effective_regions[:2]) + (f" 等 {len(effective_regions)} 区" if len(effective_regions) > 2 else "")
+            return (f"{short}（本区可写）", "success", "可写区域：" + "、".join(effective_regions))
+        return ("未绑定区域（只读）", "warning", "未绑定负责区域，当前仅具备全国只读权限")
+    if level == "store":
+        if len(store_codes) == 1:
+            nm = (store_names[0] if store_names else store_codes[0]).replace("猛士汽车", "")
+            return (f"{nm}（仅本店只读）", "warning", f"{store_codes[0]} {store_names[0] if store_names else ''}".strip())
+        if len(store_codes) > 1:
+            first_nm = (store_names[0] if store_names else store_codes[0]).replace("猛士汽车", "")
+            return (f"{first_nm} 等 {len(store_codes)} 家门店（只读）", "warning", "、".join(store_names or store_codes))
+        return ("未绑定门店", "error", "尚未绑定归属门店，请在编辑权限中绑定")
+    return ("全国汇总只读", "default", "仅查看汇总指标与通讯录，禁止下钻单客明细")
+
+
 def _acct_render(msg="", err="", status=200, **extra):
     from mhero_auth.accounts import LEVELS
     from mhero_auth.core import APP_IDS, APP_LABEL
-    from mhero_auth.roles import APP_ROLE_LABEL
+    from mhero_auth.policy import (
+        CANONICAL_REGIONS,
+        DEFAULT_ROLE_TEMPLATES,
+        TEMPLATE_APP_IDS,
+        get_account_binding,
+        get_role_template_apps,
+        load_policy,
+        lookup_contacts_supervisor_regions,
+        normalize_regions,
+        normalize_store_codes,
+        policy_file_exists,
+        resolve_effective_apps,
+    )
+    from mhero_auth.roles import APP_ROLE_LABEL, ROLES, ROLE_LABEL
+
     svc = get_account_service()
     admin_sess = _admin_actor()
     actor_name = admin_sess.name
-    actor_display = (
-        admin_sess.display
-        if (admin_sess.display and not _is_phone_str(admin_sess.display))
-        else ("" if _is_phone_str(actor_name) else actor_name)
-    ) or "管理员"
-    ctx = dict(configured=svc is not None, rows=[], audit=[], msg=msg, err=err, late_err="", levels=LEVELS, app_ids=APP_IDS, app_label=APP_LABEL,
-               app_role_label=APP_ROLE_LABEL,
-               actor=actor_name, actor_display=actor_display, require_app=_auth.cfg.require_app, confirm=None)
+    actor_display = _safe_display_name(actor_name, admin_sess.display, fallback="管理员")
+    pol_path = _active_policy_path()
+    has_pol = policy_file_exists(pol_path)
+    pol_data = load_policy(pol_path if has_pol else "")
+
+    role_templates_list = []
+    template_apps_map: dict[str, list[str]] = {}
+    for rk in ROLES:
+        t_apps = list(get_role_template_apps(rk, pol_path if has_pol else ""))
+        template_apps_map[rk] = t_apps
+        scope_txt, scope_tone = _ROLE_SCOPE_BADGE.get(rk, ("", "default"))
+        role_templates_list.append({
+            "role": rk,
+            "label": ROLE_LABEL.get(rk, rk),
+            "apps": t_apps,
+            "scope_label": scope_txt,
+            "scope_tone": scope_tone,
+            "locked": rk == "admin",
+            "description": DEFAULT_ROLE_TEMPLATES.get(rk, {}).get("description", ""),
+        })
+
+    all_stores = _load_all_stores()
+    store_name_map = {st["code"]: st["name"] for st in all_stores}
+
+    ctx = dict(
+        configured=svc is not None,
+        rows=[],
+        audit=[],
+        msg=msg,
+        err=err,
+        late_err="",
+        levels=LEVELS,
+        roles_order=list(ROLES),
+        role_label_map=dict(ROLE_LABEL),
+        app_ids=APP_IDS,
+        template_app_ids=list(TEMPLATE_APP_IDS),
+        app_label=APP_LABEL,
+        app_role_label=APP_ROLE_LABEL,
+        role_templates=role_templates_list,
+        template_apps_map=template_apps_map,
+        canonical_regions=list(CANONICAL_REGIONS),
+        all_stores=all_stores,
+        actor=actor_name,
+        actor_display=actor_display,
+        require_app=_auth.cfg.require_app,
+        confirm=None,
+        boot_json="{}",
+    )
     ctx.update(extra)
 
     def producer():
@@ -482,18 +716,96 @@ def _acct_render(msg="", err="", status=200, **extra):
                 raw_rows = svc.snapshot()
                 enriched_rows = []
                 name_map: dict[str, str] = {}
+                accounts_boot: dict[str, dict] = {}
                 for row in raw_rows:
                     if not isinstance(row, dict):
                         continue
-                    uname = str(row.get("name") or "")
+                    uname = str(row.get("name") or "").strip()
+                    uname_low = uname.lower()
+                    level = str(row.get("level") or "user")
                     disp = str(row.get("display") or "").strip()
                     is_ph = _is_phone_str(uname)
-                    clean_disp = disp if (disp and not _is_phone_str(disp)) else ("" if is_ph else uname)
+                    clean_disp = _safe_display_name(uname, disp, fallback="未命名账号")
                     if uname and clean_disp:
                         name_map[uname] = clean_disp
-                    enriched_rows.append({**row, "is_phone": is_ph, "display_label": clean_disp or "未命名账号"})
+                        name_map[uname_low] = clean_disp
+
+                    binding = get_account_binding(uname_low, pol_path) if has_pol else {
+                        "regions": [], "store_codes": [], "use_template_apps": True, "custom_apps": []
+                    }
+                    explicit_regions = tuple(normalize_regions(binding.get("regions") or []))
+                    contacts_regions = lookup_contacts_supervisor_regions(uname, clean_disp) if level == "supervisor" else ()
+                    effective_regions = explicit_regions or contacts_regions
+                    store_codes = tuple(normalize_store_codes(binding.get("store_codes") or []))
+                    store_names = tuple(store_name_map.get(c, c) for c in store_codes)
+                    use_template_apps = bool(binding.get("use_template_apps", True))
+                    custom_apps = tuple(a for a in (binding.get("custom_apps") or []) if a in TEMPLATE_APP_IDS)
+
+                    if level == "admin":
+                        eff_apps = tuple(TEMPLATE_APP_IDS)
+                    elif has_pol:
+                        eff_apps = resolve_effective_apps(
+                            uname_low,
+                            level,
+                            global_admin=False,
+                            global_readonly_admin=(level == "readonly_admin"),
+                            token_apps=row.get("apps") or (),
+                            path=pol_path,
+                        )
+                    else:
+                        eff_apps = tuple(a for a in (row.get("apps") or []) if a in TEMPLATE_APP_IDS) or tuple(template_apps_map.get(level, ()))
+
+                    scope_label, scope_tone, scope_title = _compute_account_scope(
+                        level, effective_regions, store_codes, store_names
+                    )
+                    app_roles = dict(row.get("app_roles") or {})
+                    enriched = {
+                        **row,
+                        "is_phone": is_ph,
+                        "display_label": clean_disp,
+                        "level_label": ROLE_LABEL.get(level, level),
+                        "explicit_regions": list(explicit_regions),
+                        "contacts_regions": list(contacts_regions),
+                        "effective_regions": list(effective_regions),
+                        "store_codes": list(store_codes),
+                        "store_names": list(store_names),
+                        "use_template_apps": use_template_apps,
+                        "custom_apps": list(custom_apps),
+                        "effective_apps": list(eff_apps),
+                        "scope_label": scope_label,
+                        "scope_tone": scope_tone,
+                        "scope_title": scope_title,
+                        "app_roles": app_roles,
+                    }
+                    enriched_rows.append(enriched)
+                    accounts_boot[uname] = {
+                        "name": uname,
+                        "display": clean_disp,
+                        "level": level,
+                        "disabled": bool(row.get("disabled")),
+                        "is_self": uname == actor_name,
+                        "explicit_regions": list(explicit_regions),
+                        "contacts_regions": list(contacts_regions),
+                        "effective_regions": list(effective_regions),
+                        "store_codes": list(store_codes),
+                        "use_template_apps": use_template_apps,
+                        "custom_apps": list(custom_apps),
+                        "effective_apps": list(eff_apps),
+                        "app_roles": app_roles,
+                    }
                 ctx["rows"] = enriched_rows
                 ctx["audit"] = _format_audit_rows(svc.recent_audit(30), name_map=name_map)
+                ctx["boot_json"] = json.dumps(
+                    {
+                        "accounts": accounts_boot,
+                        "templates": template_apps_map,
+                        "stores": all_stores,
+                        "appLabels": dict(APP_LABEL),
+                        "roleLabels": dict(ROLE_LABEL),
+                        "roleDescs": {k: v.get("description", "") for k, v in DEFAULT_ROLE_TEMPLATES.items()},
+                    },
+                    ensure_ascii=False,
+                ).replace("</", "<\\/")
             except Exception as exc:                       # Casdoor down etc: show, do not 500
                 if not ctx["err"]:
                     ctx["late_err"] = f"读取账号失败：{exc}"
@@ -509,12 +821,162 @@ def accounts_page():
     return _acct_render(msg=request.args.get("msg", ""), err=request.args.get("err", ""))
 
 
+@app.post("/admin/accounts/template")
+def accounts_save_template():
+    actor = _admin_actor()
+    if not actor:
+        return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
+    from mhero_auth.policy import TEMPLATE_APP_IDS, get_account_binding, save_role_template
+
+    role = (request.form.get("role") or "").strip()
+    if role not in ("readonly_admin", "supervisor", "store", "user"):
+        return _acct_render(err="超级管理员模板已锁定全部系统，仅可编辑其余四类角色模板", status=400)
+    selected = [a for a in request.form.getlist("apps") if a in TEMPLATE_APP_IDS]
+    pol_path = _writable_policy_path()
+    try:
+        save_role_template(pol_path, role, selected)
+    except Exception as exc:
+        return _acct_render(err=f"保存权限模板失败：{exc}", status=400)
+
+    # 同步 Casdoor mhero-app-* 角色成员（仅跟随模板的同角色账号，最佳努力不阻断策略落盘）
+    svc = get_account_service()
+    synced_cnt = 0
+    if svc is not None:
+        target_apps = sorted(set(selected) | {"hub"})
+        try:
+            for row in svc.snapshot():
+                if not isinstance(row, dict) or row.get("level") != role:
+                    continue
+                uname = str(row.get("name") or "").strip()
+                if not uname:
+                    continue
+                binding = get_account_binding(uname, pol_path)
+                if not binding.get("use_template_apps", True):
+                    continue
+                cur_apps = sorted(row.get("apps") or [])
+                if cur_apps != target_apps and hasattr(svc, "set_apps"):
+                    try:
+                        svc.set_apps(actor.name, uname, target_apps)
+                        synced_cnt += 1
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        if hasattr(svc, "audit"):
+            apps_zh = "、".join(_app_label(a) for a in selected) or "无"
+            svc.audit(actor.name, "update_template", _role_label(role), f"默认系统：{apps_zh}（同步 {synced_cnt} 个账号）")
+
+    return redirect(
+        "/admin/accounts?msg="
+        + urllib.parse.quote(f"已更新「{_role_label(role)}」权限模板（共 {len(selected)} 个系统）")
+    )
+
+
+@app.post("/admin/accounts/binding")
+def accounts_save_binding():
+    actor = _admin_actor()
+    if not actor:
+        return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
+    svc = get_account_service()
+    if svc is None:
+        return _acct_render(err="账号服务未配置", status=400)
+
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.policy import (
+        TEMPLATE_APP_IDS,
+        get_role_template_apps,
+        normalize_regions,
+        normalize_store_codes,
+        save_account_binding,
+    )
+    from mhero_auth.roles import ROLES
+
+    name = (request.form.get("name") or "").strip().lower()
+    level = (request.form.get("level") or "").strip()
+    if not name or level not in ROLES:
+        return _acct_render(err="账号或角色参数无效", status=400)
+
+    try:
+        rows = [r for r in svc.snapshot() if isinstance(r, dict)]
+    except Exception as exc:
+        return _acct_render(err=f"读取账号列表失败：{exc}", status=502)
+    target = next((r for r in rows if str(r.get("name") or "").strip().lower() == name), None)
+    if target is None:
+        return _acct_render(err="未找到目标账号", status=404)
+
+    target_raw_name = str(target.get("name") or name)
+    target_disp = _safe_display_name(target_raw_name, str(target.get("display") or ""), fallback="指定账号")
+    cur_level = str(target.get("level") or "user")
+
+    regions = normalize_regions(request.form.getlist("regions")) if level == "supervisor" else []
+    store_codes = normalize_store_codes(request.form.getlist("store_codes")) if level == "store" else []
+    use_template_apps = True if level == "admin" else ((request.form.get("use_template_apps") or "1") != "0")
+    custom_apps = [] if (level == "admin" or use_template_apps) else [
+        a for a in request.form.getlist("custom_apps") if a in TEMPLATE_APP_IDS
+    ]
+
+    pol_path = _writable_policy_path()
+    try:
+        if level != cur_level:
+            svc.set_level(actor.name, target_raw_name, level)
+        save_account_binding(
+            pol_path,
+            name,
+            regions=regions,
+            store_codes=store_codes,
+            use_template_apps=use_template_apps,
+            custom_apps=custom_apps,
+        )
+        # 同步 Casdoor 系统准入角色（非 admin）
+        if level != "admin" and hasattr(svc, "set_apps"):
+            eff = list(get_role_template_apps(level, pol_path)) if use_template_apps else list(custom_apps)
+            desired_apps = sorted(set(eff) | {"hub"})
+            if sorted(target.get("apps") or []) != desired_apps:
+                try:
+                    svc.set_apps(actor.name, target_raw_name, desired_apps)
+                except Exception:
+                    pass
+        # 可选单系统角色覆盖
+        app_role_app = (request.form.get("app_role_app") or "").strip()
+        app_role_val = (request.form.get("app_role_val") or "").strip()
+        if app_role_app and level != "admin" and hasattr(svc, "set_app_role"):
+            cur_ar = (target.get("app_roles") or {}).get(app_role_app, "")
+            if cur_ar != app_role_val:
+                svc.set_app_role(actor.name, target_raw_name, app_role_app, app_role_val)
+    except AccountError as exc:
+        return _acct_render(err=str(exc), status=exc.status if exc.status != 404 else 400)
+    except CasdoorError as exc:
+        svc.audit(actor.name, "update_binding", target_raw_name, f"FAILED: {exc}", ok=False)
+        return _acct_render(err=f"保存账号权限失败：{exc}", status=502)
+
+    scope_parts = [f"角色：{_role_label(level)}"]
+    if level == "supervisor":
+        scope_parts.append("区域：" + ("、".join(regions) if regions else "自动跟随联络人"))
+    elif level == "store":
+        scope_parts.append(f"门店：{len(store_codes)} 家" if store_codes else "门店：未绑定")
+    if level != "admin" and not use_template_apps:
+        scope_parts.append("自定义系统：" + ("、".join(_app_label(a) for a in custom_apps) or "无"))
+    if hasattr(svc, "audit"):
+        svc.audit(actor.name, "update_binding", target_raw_name, "；".join(scope_parts))
+    return redirect("/admin/accounts?msg=" + urllib.parse.quote(f"已更新「{target_disp}」的权限与数据范围"))
+
+
 def _form_params() -> tuple[str, dict]:
     f = request.form
     action = f.get("action", "")
-    p = {"name": (f.get("name") or "").strip().lower(), "display": (f.get("display") or "").strip(), "password": f.get("password", ""),
-         "level": f.get("level", ""), "apps": sorted(f.getlist("apps")), "disabled": f.get("disabled", ""),
-         "app": f.get("app", ""), "app_role": f.get("app_role", "")}
+    p = {
+        "name": (f.get("name") or "").strip().lower(),
+        "display": (f.get("display") or "").strip(),
+        "password": f.get("password", ""),
+        "level": f.get("level", ""),
+        "apps": sorted(f.getlist("apps")),
+        "disabled": f.get("disabled", ""),
+        "app": f.get("app", ""),
+        "app_role": f.get("app_role", ""),
+        "regions": sorted(x.strip() for x in f.getlist("regions") if x.strip()),
+        "store_codes": sorted(x.strip().upper() for x in f.getlist("store_codes") if x.strip()),
+    }
     return action, p
 
 
@@ -623,12 +1085,19 @@ def accounts_prepare():
         return _acct_render(err=str(exc), status=400)
     token = svc.make_token(actor.name, action, p)
     apps_zh = "、".join(_app_label(a) for a in p["apps"]) or "无"
-    summary = {"create": f"新建账号 {p['name']}（{p['display'] or p['name']}），身份 {_role_label(p['level'])}，系统：{apps_zh}。初始密码由你设定，首次登录强制改密。",
-               "reset_password": f"为 {p['name']} 设定新密码；对方旧登录立即作废，下次登录必须改密。",
-               "set_level": f"把 {p['name']} 的身份改为 {_role_label(p['level'])}；对方需要重新登录。",
-               "set_apps": f"把 {p['name']} 可访问的系统改为：{apps_zh}；对方需要重新登录。",
-               "set_app_role": f"把 {p['name']} 在「{_app_label(p['app'])}」里的角色设为：{_role_label(p['app_role'])}；对方需要重新登录。",
-               "set_disabled": f"{'停用' if p['disabled'] == '1' else '启用'}账号 {p['name']}；{'对方登录立即作废。' if p['disabled'] == '1' else ''}"}[action]
+    target_label = _safe_display_name(p["name"], p["display"], fallback="指定账号")
+    extra_scope = ""
+    if action == "create":
+        if p["level"] == "supervisor" and p.get("regions"):
+            extra_scope = f"，负责区域：{'、'.join(p['regions'])}"
+        elif p["level"] == "store" and p.get("store_codes"):
+            extra_scope = f"，绑定门店：{len(p['store_codes'])} 家"
+    summary = {"create": f"新建账号「{target_label}」，身份 {_role_label(p['level'])}{extra_scope}，系统：{apps_zh}。初始密码由你设定，首次登录强制改密。",
+               "reset_password": f"为「{target_label}」设定新密码；对方旧登录立即作废，下次登录必须改密。",
+               "set_level": f"把「{target_label}」的身份改为 {_role_label(p['level'])}；对方需要重新登录。",
+               "set_apps": f"把「{target_label}」可访问的系统改为：{apps_zh}；对方需要重新登录。",
+               "set_app_role": f"把「{target_label}」在「{_app_label(p['app'])}」里的角色设为：{_role_label(p['app_role'])}；对方需要重新登录。",
+               "set_disabled": f"{'停用' if p['disabled'] == '1' else '启用'}账号「{target_label}」；{'对方登录立即作废。' if p['disabled'] == '1' else ''}"}[action]
     return _acct_render(confirm={"action": action, "title": _ACTIONS[action], "summary": summary, "params": p, "token": token})
 
 
@@ -645,9 +1114,32 @@ def accounts_execute():
         return _acct_render(err="确认已过期或内容被改动，请重新操作", status=400)
     from mhero_auth.accounts import AccountError
     from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.policy import TEMPLATE_APP_IDS, get_role_template_apps, normalize_regions, normalize_store_codes, save_account_binding
     try:
         if action == "create":
-            svc.create(actor.name, p["name"], p["display"], p["password"], p["level"], p["apps"])
+            create_apps = list(p["apps"])
+            if not create_apps and p["level"] != "admin":
+                create_apps = sorted(set(get_role_template_apps(p["level"], _active_policy_path())) | {"hub"})
+            svc.create(actor.name, p["name"], p["display"], p["password"], p["level"], create_apps)
+            # 保存区域 / 门店绑定及模板跟随策略
+            pol_path = _writable_policy_path()
+            regs = normalize_regions(p.get("regions") or []) if p["level"] == "supervisor" else []
+            scodes = normalize_store_codes(p.get("store_codes") or []) if p["level"] == "store" else []
+            tpl_apps = set(get_role_template_apps(p["level"], pol_path))
+            chosen_biz_apps = [a for a in create_apps if a in TEMPLATE_APP_IDS]
+            use_tpl = True if (p["level"] == "admin" or set(chosen_biz_apps) == tpl_apps or not chosen_biz_apps) else False
+            if regs or scodes or (not use_tpl) or _active_policy_path():
+                try:
+                    save_account_binding(
+                        pol_path,
+                        p["name"],
+                        regions=regs,
+                        store_codes=scodes,
+                        use_template_apps=use_tpl,
+                        custom_apps=[] if use_tpl else chosen_biz_apps,
+                    )
+                except Exception:
+                    pass
         elif action == "reset_password":
             svc.reset_password(actor.name, p["name"], p["password"])
         elif action == "set_level":
@@ -663,7 +1155,8 @@ def accounts_execute():
     except CasdoorError as exc:
         svc.audit(actor.name, action, p["name"], f"FAILED: {exc}", ok=False)
         return _acct_render(err=f"账号操作失败：{exc}", status=502)
-    return redirect("/admin/accounts?msg=" + urllib.parse.quote(f"已完成：{_ACTIONS[action]} {p['name']}"))
+    target_label = _safe_display_name(p["name"], p["display"], fallback="指定账号")
+    return redirect("/admin/accounts?msg=" + urllib.parse.quote(f"已完成：{_ACTIONS[action]}（{target_label}）"))
 
 
 def _self_session():

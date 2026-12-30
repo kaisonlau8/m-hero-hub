@@ -189,7 +189,7 @@ def test_example_config_documents_heatmap():
     assert data["heatmap"].rstrip("/") == HEATMAP_URL
 
 
-def test_contacts_card_registered_and_always_visible(monkeypatch):
+def test_contacts_card_registered_and_policy_controlled(monkeypatch):
     module = load_app(monkeypatch, auth="on")
     module._auth.cfg.require_app = True
     svc = next(s for s in module._SERVICE_DEFS if s["id"] == "contacts")
@@ -197,21 +197,23 @@ def test_contacts_card_registered_and_always_visible(monkeypatch):
     assert svc["name"] == "猛士联络人"
     assert svc["port"] == 9015
     assert svc["health"] == "/healthz"
-    assert svc.get("always_visible") is True
+    assert not svc.get("always_visible")
     sprite = (ROOT / "ds" / "sprite.svg").read_text(encoding="utf-8")
     assert f'id="i-{svc["icon"]}"' in sprite
     module._port_open = lambda *a, **k: True
     module._http_ok = lambda url, timeout=1.2: True
     client = module.app.test_client()
     client.set_cookie("mh_hub", _limited_session(module, ["nss"]), domain="hub.test")
-    payload = client.get("/api/status", base_url="http://hub.test").get_json()
-    ids = {s["id"] for s in payload["services"]}
-    assert "contacts" in ids
+    ids_without = {s["id"] for s in client.get("/api/status", base_url="http://hub.test").get_json()["services"]}
+    assert "contacts" not in ids_without
+    client.set_cookie("mh_hub", _limited_session(module, ["nss", "contacts"]), domain="hub.test")
+    ids_with = {s["id"] for s in client.get("/api/status", base_url="http://hub.test").get_json()["services"]}
+    assert "contacts" in ids_with
     data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
     assert "contacts" in data
 
 
-def test_groups_card_registered_and_always_visible(monkeypatch):
+def test_groups_card_registered_and_policy_controlled(monkeypatch):
     module = load_app(monkeypatch, auth="on")
     module._auth.cfg.require_app = True
     svc = next(s for s in module._SERVICE_DEFS if s["id"] == "groups")
@@ -228,16 +230,18 @@ def test_groups_card_registered_and_always_visible(monkeypatch):
     assert "超时机器人统计" not in cleaner["name"]
     assert svc["port"] == 9016
     assert svc["health"] == "/healthz"
-    assert svc.get("always_visible") is True
+    assert not svc.get("always_visible")
     sprite = (ROOT / "ds" / "sprite.svg").read_text(encoding="utf-8")
     assert f'id="i-{svc["icon"]}"' in sprite
     module._port_open = lambda *a, **k: True
     module._http_ok = lambda url, timeout=1.2: True
     client = module.app.test_client()
     client.set_cookie("mh_hub", _limited_session(module, ["nss"]), domain="hub.test")
-    payload = client.get("/api/status", base_url="http://hub.test").get_json()
-    ids = {s["id"] for s in payload["services"]}
-    assert "groups" in ids
+    ids_without = {s["id"] for s in client.get("/api/status", base_url="http://hub.test").get_json()["services"]}
+    assert "groups" not in ids_without
+    client.set_cookie("mh_hub", _limited_session(module, ["nss", "groups"]), domain="hub.test")
+    ids_with = {s["id"] for s in client.get("/api/status", base_url="http://hub.test").get_json()["services"]}
+    assert "groups" in ids_with
     data = json.loads((ROOT / "config" / "services.local.json.example").read_text(encoding="utf-8"))
     assert "groups" in data
 
@@ -281,7 +285,7 @@ def test_hub_groups_four_core_mid_platforms(monkeypatch):
     for title in ("DMS 数据同步控制台", "猛士联络人", "门店与用户分群", "HeroClaw通知控制台"):
         assert title in plat_section
     acct_tpl = (ROOT / "templates" / "accounts_data.html").read_text(encoding="utf-8")
-    assert '"heroclaw"' in acct_tpl
+    assert "role-template-table" in acct_tpl
 
 
 def test_api_status_concurrent_and_never_502_on_probe_exception(monkeypatch):

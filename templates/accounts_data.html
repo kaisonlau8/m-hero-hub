@@ -1,16 +1,24 @@
 {% if late_err %}<div class="ant-alert ant-alert-error ant-mb-4" id="flash-late"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ late_err }}</div></div>{% endif %}
 
 {% if confirm %}
-<div class="ant-card ant-alert ant-alert-warning" id="confirm-box">
+<div class="ant-card ant-alert ant-alert-warning ant-mb-4" id="confirm-box">
   <span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-exclamation-circle"/></svg></span>
   <div class="ant-alert-content">
     <div class="ant-alert-title">请确认：{{ confirm.title }}</div>
     <p>{{ confirm.summary }}</p>
     <form method="post" action="/admin/accounts/execute" class="ant-flex" style="margin-top:10px">
-      <input type="hidden" name="action" value="{{ confirm.action }}"><input type="hidden" name="token" value="{{ confirm.token }}">
-      <input type="hidden" name="name" value="{{ confirm.params.name }}"><input type="hidden" name="display" value="{{ confirm.params.display }}">
-      <input type="hidden" name="password" value="{{ confirm.params.password }}"><input type="hidden" name="level" value="{{ confirm.params.level }}">
-      <input type="hidden" name="disabled" value="{{ confirm.params.disabled }}"><input type="hidden" name="app" value="{{ confirm.params.app }}"><input type="hidden" name="app_role" value="{{ confirm.params.app_role }}">{% for a in confirm.params.apps %}<input type="hidden" name="apps" value="{{ a }}">{% endfor %}
+      <input type="hidden" name="action" value="{{ confirm.action }}">
+      <input type="hidden" name="token" value="{{ confirm.token }}">
+      <input type="hidden" name="name" value="{{ confirm.params.name }}">
+      <input type="hidden" name="display" value="{{ confirm.params.display }}">
+      <input type="hidden" name="password" value="{{ confirm.params.password }}">
+      <input type="hidden" name="level" value="{{ confirm.params.level }}">
+      <input type="hidden" name="disabled" value="{{ confirm.params.disabled }}">
+      <input type="hidden" name="app" value="{{ confirm.params.app }}">
+      <input type="hidden" name="app_role" value="{{ confirm.params.app_role }}">
+      {% for a in confirm.params.apps %}<input type="hidden" name="apps" value="{{ a }}">{% endfor %}
+      {% for r in (confirm.params.regions or []) %}<input type="hidden" name="regions" value="{{ r }}">{% endfor %}
+      {% for sc in (confirm.params.store_codes or []) %}<input type="hidden" name="store_codes" value="{{ sc }}">{% endfor %}
       <button class="ant-btn ant-btn-primary" id="confirm-go" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-check"/></svg>确认执行</button>
       <a class="ant-btn" href="/admin/accounts" data-ds-link="off">取消</a>
     </form>
@@ -18,68 +26,765 @@
 </div>
 {% endif %}
 
-<div class="ant-card">
-  <div class="ant-card-head"><h2 class="ant-card-head-title">账号列表</h2></div>
+{# 1) 五类用户群体权限模板矩阵 #}
+<div class="ant-card ant-mb-4" id="role-templates-card">
+  <div class="ant-card-head">
+    <h2 class="ant-card-head-title">五类用户群体权限模板</h2>
+  </div>
   <div class="ant-card-body">
-  <div class="tw ant-table-wrap ant-table-wrap-cards"><table class="ant-table-cards acct-table" id="acct-table"><thead><tr><th data-card-title>姓名</th><th>身份</th><th>可访问系统</th><th>系统角色</th><th>状态</th><th>操作</th></tr></thead><tbody>
-  {% for r in rows %}<tr data-user="{{ r.name }}">
-   <td data-label="姓名"><b>{{ r.display_label if r.display_label is defined else (r.display or r.name) }}</b>{% if (r.is_phone is not defined or not r.is_phone) and r.name and r.name != (r.display_label if r.display_label is defined else r.display) %}<br><span class="muted">{{ r.name }}</span>{% endif %}{% if r.need_update_password %}<br><span class="ant-tag ant-tag-warning">首次登录需改密</span>{% endif %}</td>
-   <td data-label="身份"><form class="acct-inline-form" method="post" action="/admin/accounts/prepare"><input type="hidden" name="action" value="set_level"><input type="hidden" name="name" value="{{ r.name }}">
-    <select class="ant-select" name="level" aria-label="身份">{% for k,v in levels.items() %}<option value="{{ k }}" {% if r.level==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
-    <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存</button></form></td>
-   <td data-label="可访问系统">
-    {% if r.level in ('admin','readonly_admin') %}<span class="ant-tag ant-tag-processing">全部系统</span>
-    {% else %}{% if r.apps %}{% for a in r.apps %}<span class="ant-tag">{{ app_label[a] if a in app_label else a }}</span>{% endfor %}{% else %}<span class="muted">未开通</span>{% endif %}{% endif %}
-    <details class="hub-inline"><summary><svg class="ai" aria-hidden="true"><use href="#i-edit"/></svg>编辑权限</summary>
-     <form method="post" action="/admin/accounts/prepare"><input type="hidden" name="action" value="set_apps"><input type="hidden" name="name" value="{{ r.name }}">
-      {% if r.level=='admin' %}<span class="muted">管理员可进入全部系统</span>{% endif %}
-      <div class="acct-apps-edit">{% for a in app_ids %}<label class="ant-checkbox"><input type="checkbox" name="apps" value="{{ a }}" {% if a in r.apps %}checked{% endif %}> {{ app_label[a] }}</label>{% endfor %}
-       <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存</button></div></form></details></td>
-   <td data-label="系统角色">
-    {% if r.level=='admin' %}<span class="muted">所有系统都是超级管理员</span>
-    {% else %}{% for a, ro in (r.app_roles or {}).items() %}<span class="ant-tag ant-tag-warning">{{ app_label[a] if a in app_label else a }}：{{ app_role_label[ro] if ro in app_role_label else ro }}</span>{% else %}<span class="muted">全部跟随统一身份</span>{% endfor %}
-    <details class="hub-inline"><summary><svg class="ai" aria-hidden="true"><use href="#i-edit"/></svg>设置系统角色</summary>
-     <form method="post" action="/admin/accounts/prepare"><input type="hidden" name="action" value="set_app_role"><input type="hidden" name="name" value="{{ r.name }}">
-      <select class="ant-select" name="app" aria-label="系统">{% for a in app_ids %}<option value="{{ a }}">{{ app_label[a] }}</option>{% endfor %}</select>
-      <select class="ant-select" name="app_role" aria-label="系统角色"><option value="">跟随统一身份</option>{% for k,v in app_role_label.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
-      <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存</button></form></details>{% endif %}</td>
-   <td data-label="状态">{% if r.disabled %}<span class="ant-tag ant-tag-error">已停用</span>{% else %}<span class="ant-tag ant-tag-success">正常</span>{% endif %}</td>
-   <td data-label="操作" class="acct-ops">
-    <div class="acct-ops-wrap">
-    <form method="post" action="/admin/accounts/prepare"><input type="hidden" name="action" value="set_disabled"><input type="hidden" name="name" value="{{ r.name }}"><input type="hidden" name="disabled" value="{{ '' if r.disabled else '1' }}">
-     <button class="ant-btn ant-btn-sm {{ '' if r.disabled else 'ant-btn-danger' }}" type="submit" {% if r.name==actor and not r.disabled %}disabled title="不能停用自己"{% endif %}>{{ '启用' if r.disabled else '停用' }}</button></form>
-    <details class="hub-inline"><summary><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置密码</summary>
-     <form method="post" action="/admin/accounts/prepare" autocomplete="off"><input type="hidden" name="action" value="reset_password"><input type="hidden" name="name" value="{{ r.name }}">
-      <div class="pw-reset"><input class="ant-input" type="password" name="password" placeholder="新密码（管理员设定）" autocomplete="new-password" minlength="10" required>
-       <button class="ant-btn ant-btn-sm" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置</button></div></form></details>
-    </div></td>
-  </tr>{% endfor %}</tbody></table></div></div>
-</div>
-
-<div class="ant-card">
-  <div class="ant-card-head"><h2 class="ant-card-head-title">新建账号</h2></div>
-  <div class="ant-card-body">
-  <form method="post" action="/admin/accounts/prepare" autocomplete="off" id="create-form"><input type="hidden" name="action" value="create">
-    <div class="ant-form-row">
-      <div class="ant-form-item"><label class="ant-form-item-label" for="na">用户名</label>
-        <div class="ant-form-item-control"><input class="ant-input" id="na" name="name" placeholder="手机号，或小写字母开头" required pattern="[a-z][a-z0-9._\-]{2,31}|1[3-9][0-9]{9}"></div></div>
-      <div class="ant-form-item"><label class="ant-form-item-label" for="nd">显示名</label>
-        <div class="ant-form-item-control"><input class="ant-input" id="nd" name="display" placeholder="显示名 / 姓名"></div></div>
-      <div class="ant-form-item"><label class="ant-form-item-label" for="np">初始密码</label>
-        <div class="ant-form-item-control"><input class="ant-input" id="np" type="password" name="password" placeholder="≥10 位，含大小写字母 + 数字" autocomplete="new-password" minlength="10" required></div></div>
-      <div class="ant-form-item"><label class="ant-form-item-label" for="nl">身份</label>
-        <div class="ant-form-item-control"><select class="ant-select" id="nl" name="level">{% for k,v in levels.items() %}<option value="{{ k }}" {% if k=='supervisor' %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div></div>
+    <div class="tw ant-table-wrap">
+      <table class="ant-table rbac-matrix-table" id="role-template-table">
+        <thead>
+          <tr>
+            <th>用户群体</th>
+            {% for aid in template_app_ids %}
+            <th class="rbac-sys-col">{{ app_label[aid] if aid in app_label else aid }}</th>
+            {% endfor %}
+            <th style="width:104px;text-align:right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for tpl in role_templates %}
+          <tr data-template-role="{{ tpl.role }}">
+            <td class="rbac-role-cell">
+              <div class="rbac-role-row-head">
+                <strong>{{ tpl.label }}</strong>
+                <span class="ant-tag {{ 'ant-tag-' ~ tpl.scope_tone if tpl.scope_tone != 'default' else '' }}">{{ tpl.scope_label }}</span>
+              </div>
+            </td>
+            {% for aid in template_app_ids %}
+            <td class="rbac-sys-col">
+              <label class="rbac-matrix-cb" title="{{ tpl.label }} · {{ app_label[aid] }}">
+                <input
+                  type="checkbox"
+                  name="apps"
+                  value="{{ aid }}"
+                  form="tpl-form-{{ tpl.role }}"
+                  {% if aid in tpl.apps %}checked{% endif %}
+                  {% if tpl.locked %}disabled{% endif %}
+                >
+              </label>
+            </td>
+            {% endfor %}
+            <td style="text-align:right;white-space:nowrap">
+              {% if tpl.locked %}
+              <span class="ant-tag ant-tag-processing">全部系统</span>
+              {% else %}
+              <form id="tpl-form-{{ tpl.role }}" method="post" action="/admin/accounts/template" style="display:inline;margin:0">
+                <input type="hidden" name="role" value="{{ tpl.role }}">
+                <button type="submit" class="ant-btn ant-btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存模板</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-    <div class="ant-form-item"><span class="ant-form-item-label">可访问系统</span>
-      <div class="ant-form-item-control ant-flex" style="gap:var(--ant-space-2) var(--ant-space-4)">{% for a in app_ids %}<label class="ant-checkbox"><input type="checkbox" name="apps" value="{{ a }}" {% if a in ("report","cleaner","contacts","groups","heroclaw","hub") %}checked{% endif %}> {{ app_label[a] }}</label>{% endfor %}</div></div>
-    <div class="ant-flex-right"><button class="ant-btn ant-btn-primary" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>创建（下一步确认）</button></div>
-  </form>
   </div>
 </div>
 
-<div class="ant-card">
-  <div class="ant-card-head"><h2 class="ant-card-head-title">最近操作记录</h2></div>
+{# 2) 账号名录 + 多维筛选 #}
+<div class="ant-card ant-mb-4">
+  <div class="ant-card-head">
+    <h2 class="ant-card-head-title">账号名录 <span class="ant-card-head-sub" id="acct-visible-count">共 {{ rows|length }} 人</span></h2>
+  </div>
   <div class="ant-card-body">
-  <div class="tw ant-table-wrap ds-collapse" data-ds-title="最近操作记录"><table class="ant-table ant-table-small ant-table-cards"><thead><tr><th data-card-title>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>详情</th></tr></thead><tbody>
-  {% for a in audit %}<tr><td data-label="时间">{{ a.ts }}</td><td data-label="操作者">{{ a.actor_label if a.actor_label is defined else a.actor }}</td><td data-label="动作">{{ a.action_label if a.action_label is defined else a.action }}{% if not a.ok %} <span class="ant-tag ant-tag-error">失败</span>{% endif %}</td><td data-label="对象">{{ a.target_label if a.target_label is defined else a.target }}</td><td data-label="详情">{{ a.detail_text if a.detail_text is defined else a.detail }}</td></tr>{% endfor %}</tbody></table></div></div>
+    <div class="rbac-filter-row" id="acct-filter-bar">
+      <div class="rbac-filter-field rbac-filter-grow">
+        <label for="f-acct-q">姓名检索</label>
+        <input type="search" class="ant-input" id="f-acct-q" placeholder="按姓名搜索" autocomplete="off">
+      </div>
+      <div class="rbac-filter-field rbac-filter-sel">
+        <label for="f-acct-role">角色群体</label>
+        <select class="ant-select" id="f-acct-role">
+          <option value="">全部角色</option>
+          {% for rk in roles_order %}
+          <option value="{{ rk }}">{{ role_label_map[rk] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="rbac-filter-field rbac-filter-sel">
+        <label for="f-acct-region">归属区域</label>
+        <select class="ant-select" id="f-acct-region">
+          <option value="">全部区域</option>
+          {% for reg in canonical_regions %}
+          <option value="{{ reg }}">{{ reg }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="rbac-filter-field rbac-filter-grow">
+        <label for="f-acct-store">绑定门店</label>
+        <input type="search" class="ant-input" id="f-acct-store" placeholder="门店名称或代码" autocomplete="off">
+      </div>
+      <div class="rbac-filter-field rbac-filter-sel">
+        <label for="f-acct-status">账号状态</label>
+        <select class="ant-select" id="f-acct-status">
+          <option value="">全部状态</option>
+          <option value="active">正常</option>
+          <option value="disabled">已停用</option>
+        </select>
+      </div>
+      <div class="rbac-filter-actions">
+        <button type="button" class="ant-btn" id="f-acct-reset">重置</button>
+      </div>
+    </div>
+
+    <div class="tw ant-table-wrap ant-table-wrap-cards">
+      <table class="ant-table-cards acct-table" id="acct-table">
+        <thead>
+          <tr>
+            <th data-card-title>姓名</th>
+            <th>角色群体</th>
+            <th>数据与写入范围</th>
+            <th>生效系统</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr
+            data-user="{{ r.name }}"
+            data-display="{{ r.display_label }}"
+            data-role="{{ r.level }}"
+            data-regions="{{ (r.effective_regions or [])|join(',') }}"
+            data-stores="{{ ((r.store_codes or []) + (r.store_names or []))|join(' ') }}"
+            data-status="{{ 'disabled' if r.disabled else 'active' }}"
+          >
+            <td data-label="姓名" class="acct-name-cell">
+              <strong>{{ r.display_label }}</strong>
+              {% if not r.is_phone and r.name and r.name != r.display_label %}
+              <br><span class="muted">{{ r.name }}</span>
+              {% endif %}
+              {% if r.need_update_password %}
+              <br><span class="ant-tag ant-tag-warning">首次登录需改密</span>
+              {% endif %}
+            </td>
+            <td data-label="角色群体">
+              <span class="ant-tag {{ 'ant-tag-processing' if r.level == 'admin' else ('ant-tag-success' if r.level == 'supervisor' else ('ant-tag-warning' if r.level == 'store' else '')) }}">{{ r.level_label }}</span>
+            </td>
+            <td data-label="数据与写入范围" class="acct-scope-cell">
+              <span class="ant-tag {{ 'ant-tag-' ~ r.scope_tone if r.scope_tone != 'default' else '' }}" title="{{ r.scope_title }}">{{ r.scope_label }}</span>
+            </td>
+            <td data-label="生效系统" class="acct-apps-cell">
+              <div class="acct-app-pills">
+                {% if r.level == 'admin' %}
+                <span class="ant-tag ant-tag-processing">全部系统（{{ template_app_ids|length }}）</span>
+                {% else %}
+                  {% for a in r.effective_apps %}
+                  <span class="ant-tag">{{ app_label[a] if a in app_label else a }}</span>
+                  {% else %}
+                  <span class="muted">未开通</span>
+                  {% endfor %}
+                  {% if not r.use_template_apps %}
+                  <span class="ant-tag ant-tag-warning">自定义</span>
+                  {% endif %}
+                  {% for a, ro in (r.app_roles or {}).items() %}
+                  <span class="ant-tag ant-tag-warning">{{ app_label[a] if a in app_label else a }}：{{ app_role_label[ro] if ro in app_role_label else ro }}</span>
+                  {% endfor %}
+                {% endif %}
+              </div>
+            </td>
+            <td data-label="状态">
+              {% if r.disabled %}
+              <span class="ant-tag ant-tag-error">已停用</span>
+              {% else %}
+              <span class="ant-tag ant-tag-success">正常</span>
+              {% endif %}
+            </td>
+            <td data-label="操作" class="acct-ops">
+              <div class="acct-ops-wrap">
+                <button type="button" class="ant-btn ant-btn-sm ant-btn-primary js-edit-acct" data-user="{{ r.name }}">
+                  <svg class="ai" aria-hidden="true"><use href="#i-edit"/></svg>编辑权限
+                </button>
+                <button type="button" class="ant-btn ant-btn-sm js-reset-pw" data-user="{{ r.name }}" data-display="{{ r.display_label }}">
+                  <svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置密码
+                </button>
+                <form method="post" action="/admin/accounts/prepare">
+                  <input type="hidden" name="action" value="set_disabled">
+                  <input type="hidden" name="name" value="{{ r.name }}">
+                  <input type="hidden" name="disabled" value="{{ '' if r.disabled else '1' }}">
+                  <button class="ant-btn ant-btn-sm {{ '' if r.disabled else 'ant-btn-danger' }}" type="submit" {% if r.name == actor and not r.disabled %}disabled title="不能停用自己"{% endif %}>{{ '启用' if r.disabled else '停用' }}</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="muted" style="text-align:center;padding:24px 0">暂无账号记录</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
 </div>
+
+{# 3) 最近操作记录（折叠） #}
+<div class="ant-card">
+  <div class="ant-card-body">
+    <div class="tw ant-table-wrap ds-collapse" data-ds-title="最近操作记录" data-ds-count="{{ audit|length }}">
+      <table class="ant-table ant-table-small ant-table-cards">
+        <thead>
+          <tr><th data-card-title>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th></tr>
+        </thead>
+        <tbody>
+          {% for a in audit %}
+          <tr>
+            <td data-label="时间">{{ a.ts }}</td>
+            <td data-label="操作人">{{ a.actor_label if a.actor_label is defined else a.actor }}</td>
+            <td data-label="动作">{{ a.action_label if a.action_label is defined else a.action }}{% if not a.ok %} <span class="ant-tag ant-tag-error">失败</span>{% endif %}</td>
+            <td data-label="对象">{{ a.target_label if a.target_label is defined else a.target }}</td>
+            <td data-label="详情">{{ a.detail_text if a.detail_text is defined else a.detail }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="muted">暂无操作记录</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{# ---- 弹窗 1：统一编辑权限与数据范围 ---- #}
+<div class="rbac-modal-mask" id="hub-edit-modal" role="dialog" aria-modal="true" aria-labelledby="hub-edit-title" hidden>
+  <div class="rbac-modal-dialog">
+    <div class="rbac-modal-hd">
+      <h3 id="hub-edit-title">编辑账号权限</h3>
+      <button type="button" class="rbac-modal-close" data-rbac-close aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <form method="post" action="/admin/accounts/binding" id="hub-edit-form">
+      <input type="hidden" name="name" id="edit-acct-name" value="">
+      <div class="rbac-modal-bd">
+        <div class="rbac-field">
+          <label for="edit-acct-level">角色群体</label>
+          <select class="ant-select" id="edit-acct-level" name="level">
+            {% for rk in roles_order %}
+            <option value="{{ rk }}">{{ role_label_map[rk] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="rbac-role-summary" id="edit-role-summary">
+          <div class="rbac-role-summary-desc" id="edit-role-desc"></div>
+          <div class="acct-app-pills" id="edit-role-apps-preview"></div>
+        </div>
+
+        {# 督导：归属售后区域选择器 #}
+        <div class="rbac-field" id="edit-region-section" hidden>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <label>负责区域（督导本区可写）</label>
+            <div id="edit-contacts-match-bar" style="display:none;align-items:center;gap:6px">
+              <span class="ant-tag ant-tag-success" id="edit-contacts-match-label"></span>
+              <button type="button" class="ant-btn ant-btn-sm" id="btn-adopt-contacts-regions">采用联络人区域</button>
+            </div>
+          </div>
+          <div class="rbac-chip-group" id="edit-region-chips">
+            {% for reg in canonical_regions %}
+            <label class="rbac-chip" data-region-chip="{{ reg }}">
+              <input type="checkbox" name="regions" value="{{ reg }}">
+              <span>{{ reg }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        {# 门店：110 家标准门店多选器 #}
+        <div class="rbac-field" id="edit-store-section" hidden>
+          <label>绑定门店（支持单店或集团多店，仅查看所绑门店只读数据）</label>
+          <div class="rbac-store-box">
+            <div class="rbac-selected-chips" id="edit-store-selected"></div>
+            <input type="search" class="ant-input" id="edit-store-search" placeholder="搜索店名、店代码、区域或城市…" autocomplete="off">
+            <div class="rbac-store-list" id="edit-store-list">
+              {% for st in all_stores %}
+              <label class="rbac-store-item" data-store-search="{{ (st.code ~ ' ' ~ st.name ~ ' ' ~ st.region ~ ' ' ~ st.city)|lower }}">
+                <input type="checkbox" name="store_codes" value="{{ st.code }}" data-store-name="{{ st.name }}">
+                <span>{{ st.name }}</span>
+                <span class="rbac-store-meta">{{ st.code }}{% if st.region %} · {{ st.region }}{% endif %}</span>
+              </label>
+              {% else %}
+              <div class="muted" style="padding:10px">暂无可选门店名录</div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+
+        {# 折叠高级：单账号系统覆盖 + 设置系统角色 #}
+        <details class="rbac-adv-fold" id="edit-adv-fold">
+          <summary>高级选项：自定义可访问系统与设置系统角色 <svg class="ai" aria-hidden="true"><use href="#i-down"/></svg></summary>
+          <div class="rbac-adv-body">
+            <div class="rbac-field">
+              <label class="ant-checkbox">
+                <input type="hidden" name="use_template_apps" id="edit-use-tpl-val" value="1">
+                <input type="checkbox" id="edit-custom-toggle">
+                <span>为该账号单独指定可访问系统（不跟随角色权限模板）</span>
+              </label>
+              <div class="rbac-chip-group" id="edit-custom-apps-box" style="margin-top:6px" hidden>
+                {% for aid in template_app_ids %}
+                <label class="rbac-chip">
+                  <input type="checkbox" name="custom_apps" value="{{ aid }}">
+                  <span>{{ app_label[aid] if aid in app_label else aid }}</span>
+                </label>
+                {% endfor %}
+              </div>
+            </div>
+
+            <div class="rbac-grid-2" id="edit-app-role-grid">
+              <div class="rbac-field">
+                <label for="edit-app-role-app">单系统覆盖对象</label>
+                <select class="ant-select" id="edit-app-role-app" name="app_role_app">
+                  <option value="">不变更单系统角色</option>
+                  {% for aid in template_app_ids %}
+                  <option value="{{ aid }}">{{ app_label[aid] if aid in app_label else aid }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="rbac-field">
+                <label for="edit-app-role-val">设置系统角色</label>
+                <select class="ant-select" id="edit-app-role-val" name="app_role_val">
+                  <option value="">跟随统一身份</option>
+                  {% for k, v in app_role_label.items() %}
+                  <option value="{{ k }}">{{ v }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+      <div class="rbac-modal-ft">
+        <button type="button" class="ant-btn" data-rbac-close>取消</button>
+        <button type="submit" class="ant-btn ant-btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存权限</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{# ---- 弹窗 2：新建账号 ---- #}
+<div class="rbac-modal-mask" id="hub-create-modal" role="dialog" aria-modal="true" aria-labelledby="hub-create-title" hidden>
+  <div class="rbac-modal-dialog">
+    <div class="rbac-modal-hd">
+      <h3 id="hub-create-title">新建账号</h3>
+      <button type="button" class="rbac-modal-close" data-rbac-close aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <form method="post" action="/admin/accounts/prepare" autocomplete="off" id="create-form">
+      <input type="hidden" name="action" value="create">
+      <div class="rbac-modal-bd">
+        <div class="rbac-grid-2">
+          <div class="rbac-field">
+            <label for="na">登录账号 *</label>
+            <input class="ant-input" id="na" name="name" placeholder="11 位手机号，或小写字母开头" required pattern="[a-z][a-z0-9._\-]{2,31}|1[3-9][0-9]{9}">
+          </div>
+          <div class="rbac-field">
+            <label for="nd">用户姓名 *</label>
+            <input class="ant-input" id="nd" name="display" placeholder="真实姓名" required>
+          </div>
+          <div class="rbac-field">
+            <label for="np">初始密码 *</label>
+            <input class="ant-input" id="np" type="password" name="password" placeholder="≥10 位，含大小写字母 + 数字" autocomplete="new-password" minlength="10" required>
+          </div>
+          <div class="rbac-field">
+            <label for="nl">角色群体 *</label>
+            <select class="ant-select" id="nl" name="level">
+              {% for rk in roles_order %}
+              <option value="{{ rk }}" {% if rk == 'supervisor' %}selected{% endif %}>{{ role_label_map[rk] }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="rbac-field" id="create-region-section">
+          <label>负责区域（督导选填，留空时自动匹配联络人区域）</label>
+          <div class="rbac-chip-group">
+            {% for reg in canonical_regions %}
+            <label class="rbac-chip">
+              <input type="checkbox" name="regions" value="{{ reg }}">
+              <span>{{ reg }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="rbac-field" id="create-store-section" hidden>
+          <label>绑定门店（门店角色必填，支持多店）</label>
+          <div class="rbac-store-box">
+            <div class="rbac-selected-chips" id="create-store-selected"></div>
+            <input type="search" class="ant-input" id="create-store-search" placeholder="搜索店名、店代码、区域或城市…" autocomplete="off">
+            <div class="rbac-store-list" id="create-store-list">
+              {% for st in all_stores %}
+              <label class="rbac-store-item" data-store-search="{{ (st.code ~ ' ' ~ st.name ~ ' ' ~ st.region ~ ' ' ~ st.city)|lower }}">
+                <input type="checkbox" name="store_codes" value="{{ st.code }}" data-store-name="{{ st.name }}">
+                <span>{{ st.name }}</span>
+                <span class="rbac-store-meta">{{ st.code }}{% if st.region %} · {{ st.region }}{% endif %}</span>
+              </label>
+              {% else %}
+              <div class="muted" style="padding:10px">暂无可选门店名录</div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+
+        <div class="rbac-field">
+          <label>可访问系统（默认按角色群体权限模板勾选）</label>
+          <div class="rbac-chip-group" id="create-apps-group">
+            {% set _def_sup_apps = template_apps_map.get('supervisor', []) %}
+            {% for a in app_ids %}
+            <label class="rbac-chip">
+              <input type="checkbox" name="apps" value="{{ a }}" {% if a == 'hub' or a in _def_sup_apps %}checked{% endif %}>
+              <span>{{ app_label[a] if a in app_label else a }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      <div class="rbac-modal-ft">
+        <button type="button" class="ant-btn" data-rbac-close>取消</button>
+        <button class="ant-btn ant-btn-primary" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>创建（下一步确认）</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{# ---- 弹窗 3：重置密码 ---- #}
+<div class="rbac-modal-mask" id="hub-reset-modal" role="dialog" aria-modal="true" aria-labelledby="hub-reset-title" hidden>
+  <div class="rbac-modal-dialog is-sm">
+    <div class="rbac-modal-hd">
+      <h3 id="hub-reset-title">重置密码</h3>
+      <button type="button" class="rbac-modal-close" data-rbac-close aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <form method="post" action="/admin/accounts/prepare" autocomplete="off" id="hub-reset-form">
+      <input type="hidden" name="action" value="reset_password">
+      <input type="hidden" name="name" id="reset-acct-name" value="">
+      <div class="rbac-modal-bd">
+        <div class="rbac-field">
+          <label for="reset-pw-input">为 <strong id="reset-acct-disp"></strong> 设定新密码 *</label>
+          <input class="ant-input" id="reset-pw-input" type="password" name="password" placeholder="≥10 位，含大小写字母 + 数字" autocomplete="new-password" minlength="10" required>
+        </div>
+      </div>
+      <div class="rbac-modal-ft">
+        <button type="button" class="ant-btn" data-rbac-close>取消</button>
+        <button type="submit" class="ant-btn ant-btn-primary"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>确认重置（下一步确认）</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script id="hub-rbac-boot" type="application/json">{{ boot_json|safe }}</script>
+<script>
+(function () {
+  var bootEl = document.getElementById('hub-rbac-boot');
+  var boot = { accounts: {}, templates: {}, stores: [], appLabels: {}, roleLabels: {}, roleDescs: {} };
+  try { boot = JSON.parse(bootEl ? bootEl.textContent : '{}'); } catch (e) {}
+
+  var openModals = [];
+  function syncScrollLock() {
+    var any = openModals.some(function (m) { return m && !m.hidden; });
+    document.documentElement.classList.toggle('ds-modal-open', any);
+    document.body.classList.toggle('ds-modal-open', any);
+    document.body.style.overflow = any ? 'hidden' : '';
+  }
+  function openModal(el) {
+    if (!el) return;
+    if (el.parentNode !== document.body) document.body.appendChild(el);
+    el.hidden = false;
+    openModals = openModals.filter(function (m) { return m !== el; });
+    openModals.push(el);
+    syncScrollLock();
+  }
+  function closeModal(el) {
+    var target = el || openModals[openModals.length - 1];
+    if (!target) return;
+    target.hidden = true;
+    openModals = openModals.filter(function (m) { return m !== target; });
+    syncScrollLock();
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-rbac-close]');
+    if (btn) {
+      closeModal(btn.closest('.rbac-modal-mask'));
+      return;
+    }
+    if (e.target.classList && e.target.classList.contains('rbac-modal-mask')) {
+      closeModal(e.target);
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && openModals.length) closeModal();
+  });
+
+  // ---- 多维筛选账号名录 ----
+  var fQ = document.getElementById('f-acct-q');
+  var fRole = document.getElementById('f-acct-role');
+  var fRegion = document.getElementById('f-acct-region');
+  var fStore = document.getElementById('f-acct-store');
+  var fStatus = document.getElementById('f-acct-status');
+  var fReset = document.getElementById('f-acct-reset');
+  var countEl = document.getElementById('acct-visible-count');
+  var tableBody = document.querySelector('#acct-table tbody');
+
+  function applyAcctFilters() {
+    if (!tableBody) return;
+    var q = (fQ ? fQ.value : '').trim().toLowerCase();
+    var role = fRole ? fRole.value : '';
+    var reg = fRegion ? fRegion.value : '';
+    var st = (fStore ? fStore.value : '').trim().toLowerCase();
+    var status = fStatus ? fStatus.value : '';
+    var rows = tableBody.querySelectorAll('tr[data-user]');
+    var shown = 0;
+    rows.forEach(function (tr) {
+      var disp = (tr.getAttribute('data-display') || '').toLowerCase();
+      var r = tr.getAttribute('data-role') || '';
+      var regs = (tr.getAttribute('data-regions') || '').split(',').filter(Boolean);
+      var stores = (tr.getAttribute('data-stores') || '').toLowerCase();
+      var stVal = tr.getAttribute('data-status') || '';
+      var ok = true;
+      if (q && disp.indexOf(q) === -1) ok = false;
+      if (ok && role && r !== role) ok = false;
+      if (ok && reg && regs.indexOf(reg) === -1) ok = false;
+      if (ok && st && stores.indexOf(st) === -1) ok = false;
+      if (ok && status && stVal !== status) ok = false;
+      tr.hidden = !ok;
+      if (ok) shown += 1;
+    });
+    if (countEl) countEl.textContent = '共 ' + shown + ' 人';
+  }
+  [fQ, fStore].forEach(function (inp) { if (inp) inp.addEventListener('input', applyAcctFilters); });
+  [fRole, fRegion, fStatus].forEach(function (sel) { if (sel) sel.addEventListener('change', applyAcctFilters); });
+  if (fReset) {
+    fReset.addEventListener('click', function () {
+      if (fQ) fQ.value = '';
+      if (fRole) fRole.value = '';
+      if (fRegion) fRegion.value = '';
+      if (fStore) fStore.value = '';
+      if (fStatus) fStatus.value = '';
+      applyAcctFilters();
+    });
+  }
+
+  // ---- 通用门店多选器绑定 ----
+  function wireStorePicker(searchId, listId, selectedId) {
+    var searchInp = document.getElementById(searchId);
+    var listEl = document.getElementById(listId);
+    var chipsEl = document.getElementById(selectedId);
+    if (!listEl || !chipsEl) return { refresh: function () {} };
+
+    function renderSelected() {
+      chipsEl.innerHTML = '';
+      var checked = listEl.querySelectorAll('input[type="checkbox"]:checked');
+      if (!checked.length) {
+        var hint = document.createElement('span');
+        hint.className = 'muted';
+        hint.style.fontSize = '12.5px';
+        hint.textContent = '暂未选择门店';
+        chipsEl.appendChild(hint);
+        return;
+      }
+      checked.forEach(function (cb) {
+        var pill = document.createElement('span');
+        pill.className = 'rbac-sel-pill';
+        var txt = document.createElement('span');
+        txt.textContent = (cb.getAttribute('data-store-name') || cb.value).replace('猛士汽车', '');
+        var x = document.createElement('button');
+        x.type = 'button';
+        x.setAttribute('aria-label', '移除门店');
+        x.textContent = '×';
+        x.addEventListener('click', function () {
+          cb.checked = false;
+          renderSelected();
+        });
+        pill.appendChild(txt);
+        pill.appendChild(x);
+        chipsEl.appendChild(pill);
+      });
+    }
+
+    listEl.addEventListener('change', renderSelected);
+    if (searchInp) {
+      searchInp.addEventListener('input', function () {
+        var q = (searchInp.value || '').trim().toLowerCase();
+        listEl.querySelectorAll('.rbac-store-item').forEach(function (item) {
+          var hay = item.getAttribute('data-store-search') || '';
+          item.hidden = !!(q && hay.indexOf(q) === -1);
+        });
+      });
+    }
+    return {
+      refresh: renderSelected,
+      setSelected: function (codes) {
+        var set = {};
+        (codes || []).forEach(function (c) { set[String(c).toUpperCase()] = true; });
+        listEl.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+          cb.checked = !!set[String(cb.value).toUpperCase()];
+        });
+        if (searchInp) {
+          searchInp.value = '';
+          listEl.querySelectorAll('.rbac-store-item').forEach(function (item) { item.hidden = false; });
+        }
+        renderSelected();
+      }
+    };
+  }
+
+  var editStorePicker = wireStorePicker('edit-store-search', 'edit-store-list', 'edit-store-selected');
+  var createStorePicker = wireStorePicker('create-store-search', 'create-store-list', 'create-store-selected');
+
+  // ---- 编辑账号权限弹窗 ----
+  var editModal = document.getElementById('hub-edit-modal');
+  var editTitle = document.getElementById('hub-edit-title');
+  var editNameInp = document.getElementById('edit-acct-name');
+  var editLevelSel = document.getElementById('edit-acct-level');
+  var editRoleDesc = document.getElementById('edit-role-desc');
+  var editRoleApps = document.getElementById('edit-role-apps-preview');
+  var editRegionSec = document.getElementById('edit-region-section');
+  var editStoreSec = document.getElementById('edit-store-section');
+  var editContactsBar = document.getElementById('edit-contacts-match-bar');
+  var editContactsLabel = document.getElementById('edit-contacts-match-label');
+  var btnAdoptRegions = document.getElementById('btn-adopt-contacts-regions');
+  var editAdvFold = document.getElementById('edit-adv-fold');
+  var editCustomToggle = document.getElementById('edit-custom-toggle');
+  var editUseTplVal = document.getElementById('edit-use-tpl-val');
+  var editCustomAppsBox = document.getElementById('edit-custom-apps-box');
+  var editAppRoleApp = document.getElementById('edit-app-role-app');
+  var editAppRoleVal = document.getElementById('edit-app-role-val');
+  var currentEditAcct = null;
+
+  function renderRolePreview(role) {
+    if (editRoleDesc) editRoleDesc.textContent = (boot.roleDescs && boot.roleDescs[role]) || '';
+    if (editRoleApps) {
+      editRoleApps.innerHTML = '';
+      var apps = (boot.templates && boot.templates[role]) || [];
+      apps.forEach(function (aid) {
+        var tag = document.createElement('span');
+        tag.className = 'ant-tag';
+        tag.textContent = (boot.appLabels && boot.appLabels[aid]) || aid;
+        editRoleApps.appendChild(tag);
+      });
+    }
+    if (editRegionSec) editRegionSec.hidden = (role !== 'supervisor');
+    if (editStoreSec) editStoreSec.hidden = (role !== 'store');
+    if (editAdvFold) editAdvFold.hidden = (role === 'admin');
+  }
+
+  function syncCustomAppsUI() {
+    var customOn = !!(editCustomToggle && editCustomToggle.checked);
+    if (editUseTplVal) editUseTplVal.value = customOn ? '0' : '1';
+    if (editCustomAppsBox) editCustomAppsBox.hidden = !customOn;
+  }
+
+  if (editLevelSel) {
+    editLevelSel.addEventListener('change', function () {
+      renderRolePreview(editLevelSel.value);
+    });
+  }
+  if (editCustomToggle) {
+    editCustomToggle.addEventListener('change', syncCustomAppsUI);
+  }
+  if (btnAdoptRegions) {
+    btnAdoptRegions.addEventListener('click', function () {
+      if (!currentEditAcct) return;
+      var matched = currentEditAcct.contacts_regions || [];
+      var set = {};
+      matched.forEach(function (r) { set[r] = true; });
+      document.querySelectorAll('#edit-region-chips input[type="checkbox"]').forEach(function (cb) {
+        cb.checked = !!set[cb.value];
+      });
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var editBtn = e.target.closest('.js-edit-acct');
+    if (editBtn) {
+      var uname = editBtn.getAttribute('data-user') || '';
+      var acct = boot.accounts && boot.accounts[uname];
+      if (!acct) return;
+      currentEditAcct = acct;
+      if (editTitle) editTitle.textContent = '编辑权限 · ' + (acct.display || '账号');
+      if (editNameInp) editNameInp.value = acct.name;
+      if (editLevelSel) editLevelSel.value = acct.level || 'user';
+      renderRolePreview(acct.level || 'user');
+
+      var checkedRegs = (acct.explicit_regions && acct.explicit_regions.length) ? acct.explicit_regions : (acct.contacts_regions || []);
+      var regSet = {};
+      checkedRegs.forEach(function (r) { regSet[r] = true; });
+      var matchSet = {};
+      (acct.contacts_regions || []).forEach(function (r) { matchSet[r] = true; });
+      document.querySelectorAll('#edit-region-chips .rbac-chip').forEach(function (chip) {
+        var r = chip.getAttribute('data-region-chip') || '';
+        var cb = chip.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = !!regSet[r];
+        chip.classList.toggle('is-matched', !!matchSet[r]);
+      });
+      if (editContactsBar && editContactsLabel) {
+        if (acct.contacts_regions && acct.contacts_regions.length) {
+          editContactsLabel.textContent = '联络人自动匹配：' + acct.contacts_regions.join('、');
+          editContactsBar.style.display = 'inline-flex';
+        } else {
+          editContactsBar.style.display = 'none';
+        }
+      }
+
+      editStorePicker.setSelected(acct.store_codes || []);
+
+      var isCustom = acct.level !== 'admin' && acct.use_template_apps === false;
+      if (editCustomToggle) editCustomToggle.checked = isCustom;
+      syncCustomAppsUI();
+      var customList = isCustom ? (acct.custom_apps || []) : (acct.effective_apps || []);
+      var cSet = {};
+      customList.forEach(function (a) { cSet[a] = true; });
+      document.querySelectorAll('#edit-custom-apps-box input[type="checkbox"]').forEach(function (cb) {
+        cb.checked = !!cSet[cb.value];
+      });
+      if (editAppRoleApp) editAppRoleApp.value = '';
+      if (editAppRoleVal) editAppRoleVal.value = '';
+      if (editAdvFold) editAdvFold.open = isCustom;
+
+      openModal(editModal);
+      return;
+    }
+
+    var resetBtn = e.target.closest('.js-reset-pw');
+    if (resetBtn) {
+      var rName = resetBtn.getAttribute('data-user') || '';
+      var rDisp = resetBtn.getAttribute('data-display') || '指定账号';
+      var rNameInp = document.getElementById('reset-acct-name');
+      var rDispEl = document.getElementById('reset-acct-disp');
+      var rPwInp = document.getElementById('reset-pw-input');
+      if (rNameInp) rNameInp.value = rName;
+      if (rDispEl) rDispEl.textContent = rDisp;
+      if (rPwInp) rPwInp.value = '';
+      openModal(document.getElementById('hub-reset-modal'));
+    }
+  });
+
+  // ---- 新建账号弹窗 ----
+  var createModal = document.getElementById('hub-create-modal');
+  var btnOpenCreate = document.getElementById('btn-open-create-account');
+  var createLevelSel = document.getElementById('nl');
+  var createRegionSec = document.getElementById('create-region-section');
+  var createStoreSec = document.getElementById('create-store-section');
+
+  function syncCreateRoleUI() {
+    if (!createLevelSel) return;
+    var role = createLevelSel.value;
+    if (createRegionSec) createRegionSec.hidden = (role !== 'supervisor');
+    if (createStoreSec) createStoreSec.hidden = (role !== 'store');
+    var tplApps = (boot.templates && boot.templates[role]) || [];
+    var set = { hub: true };
+    tplApps.forEach(function (a) { set[a] = true; });
+    document.querySelectorAll('#create-apps-group input[type="checkbox"]').forEach(function (cb) {
+      cb.checked = !!set[cb.value];
+    });
+  }
+
+  if (createLevelSel) {
+    createLevelSel.addEventListener('change', syncCreateRoleUI);
+  }
+  if (btnOpenCreate && createModal) {
+    btnOpenCreate.addEventListener('click', function () {
+      createStorePicker.setSelected([]);
+      syncCreateRoleUI();
+      openModal(createModal);
+    });
+  }
+})();
+</script>

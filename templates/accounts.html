@@ -1,59 +1,193 @@
 {% extends "base.html" %}
-{% block title %}账号管理 · 猛士服务运营{% endblock %}
-{% block crumb %}账号管理{% endblock %}
+{% block title %}权限与账号管理 · 猛士服务运营{% endblock %}
+{% block crumb %}权限与账号管理{% endblock %}
 {% block page_id %}accounts{% endblock %}
 {% block spin_tip %}正在加载账号…{% endblock %}
 {% block body %}
 <style>
-  /* 账号列表：行内编辑的紧凑控件（与 28px 小按钮同高同行居中） */
+  /* ---- 五类用户群体权限模板矩阵 ---- */
+  .rbac-matrix-table th, .rbac-matrix-table td { vertical-align: middle; }
+  .rbac-matrix-table th.rbac-sys-col, .rbac-matrix-table td.rbac-sys-col { text-align: center; min-width: 78px; padding: 10px 6px; }
+  .rbac-role-cell { min-width: 156px; white-space: nowrap; }
+  .rbac-role-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+  .rbac-matrix-cb {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; border-radius: 6px; cursor: pointer;
+  }
+  .rbac-matrix-cb input[type="checkbox"] {
+    width: 16px; height: 16px; margin: 0; accent-color: var(--ant-primary, #1677ff); cursor: pointer;
+  }
+  .rbac-matrix-cb input[type="checkbox"]:disabled { cursor: default; opacity: .75; }
+
+  /* ---- 多维筛选条 ---- */
+  .rbac-filter-row {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px;
+    padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--ant-color-split);
+  }
+  .rbac-filter-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .rbac-filter-field > label { font: var(--type-caption-1-semibold); color: var(--color-text-secondary); line-height: 1.3; }
+  .rbac-filter-grow { flex: 1 1 180px; }
+  .rbac-filter-sel { flex: 0 1 142px; min-width: 126px; }
+  .rbac-filter-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+  .rbac-filter-field .ant-input { height: 36px; padding: 7px 12px; line-height: 20px; width: 100%; box-sizing: border-box; }
+  .rbac-filter-field .ant-select { height: 36px; padding: 7px 38px 7px 12px; line-height: 20px; width: 100%; box-sizing: border-box; }
+
+  /* ---- 账号名录表格 ---- */
   .acct-table td { vertical-align: middle; }
-  .acct-table .ant-select {
-    min-width: 108px;
-    height: var(--ant-control-height-sm);
-    padding: 4px 30px 4px 10px;
-    font-size: var(--ant-font-size-table);
-    line-height: 18px;
-    border-radius: var(--radius-lg);
-    background-position: right 4px center;
-    background-size: 18px 18px;
+  .acct-name-cell { min-width: 112px; }
+  .acct-scope-cell { min-width: 160px; }
+  .acct-apps-cell { min-width: 200px; max-width: 340px; }
+  .acct-app-pills { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .acct-ops-wrap { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: center; white-space: nowrap; }
+  .acct-ops-wrap form { display: inline-flex; margin: 0; }
+
+  /* ---- 统一 24px 留白弹窗（内部滚动链 + 背景滚动锁） ---- */
+  .rbac-modal-mask {
+    position: fixed; inset: 0; z-index: 1150;
+    background: rgba(15, 23, 42, .45);
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px; overscroll-behavior: contain;
   }
-  .acct-inline-form { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: center; margin: 0; }
-  .acct-ops-wrap { display: inline-flex; gap: 8px; flex-wrap: nowrap; align-items: center; white-space: nowrap; }
-  .acct-ops form { display: inline-flex; gap: var(--ant-space-2); flex-wrap: wrap; align-items: center; margin: 0; }
-  details.hub-inline { display: inline-block; vertical-align: middle; }
-  details.hub-inline > summary {
-    display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none;
-    color: var(--color-button-ghost-foreground); font-size: var(--ant-font-size-table); min-height: 28px; white-space: nowrap;
+  .rbac-modal-mask[hidden] { display: none !important; }
+  .rbac-modal-dialog {
+    width: min(680px, 100%); max-height: calc(100dvh - 32px);
+    background: var(--ant-color-bg-container, #fff);
+    border: 1px solid var(--ant-color-split);
+    border-radius: 18px;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, .18);
+    display: flex; flex-direction: column; overflow: hidden;
   }
-  details.hub-inline > summary::-webkit-details-marker { display: none; }
-  details.hub-inline > summary:hover { text-decoration: underline; }
-  details.hub-inline .hub-inline-body { padding: var(--ant-space-2) 0 2px; }
-  details.hub-inline > form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: var(--ant-space-2) 0 2px; margin: 0; }
-  .acct-apps-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ant-space-1) var(--ant-space-3); padding: 0; }
-  .acct-apps-edit .ant-checkbox { min-height: 28px; }
-  .pw-reset { display: flex; gap: var(--ant-space-2); flex-wrap: wrap; align-items: center; padding: var(--ant-space-2) 0 2px; }
-  .pw-reset .ant-input { width: 200px; max-width: 100%; height: var(--ant-control-height-sm); padding: 0 10px; font-size: var(--ant-font-size-table); }
-  @media (max-width: 768px) {
-    .pw-reset .ant-input { width: 100%; height: var(--ant-control-height-mobile); }
-    .acct-table .ant-select {
-      width: 100%;
-      height: var(--ant-control-height-mobile);
-      padding: 10px 42px 10px 14px;
-      line-height: 22px;
-      background-position: right 9px center;
-      background-size: 24px 24px;
-    }
-    .acct-inline-form, .acct-ops-wrap, .pw-reset, .acct-ops form { width: 100%; flex-wrap: wrap; }
-    .acct-table .ant-btn { flex: 1 1 auto; }
+  .rbac-modal-dialog.is-sm { width: min(480px, 100%); }
+  .rbac-modal-dialog > form {
+    display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; margin: 0;
+  }
+  .rbac-modal-hd {
+    padding: 18px 24px; border-bottom: 1px solid var(--ant-color-split);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+  }
+  .rbac-modal-hd h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--ant-color-text); }
+  .rbac-modal-close {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--color-text-secondary); cursor: pointer; flex: none;
+  }
+  @media (hover: hover) {
+    .rbac-modal-close:hover { background: var(--color-dropdown-item-hover-background); color: var(--ant-color-text); }
+  }
+  .rbac-modal-bd {
+    padding: 24px; flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .rbac-modal-ft {
+    padding: 16px 24px; border-top: 1px solid var(--ant-color-split);
+    background: var(--color-background-secondary-default);
+    display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-shrink: 0;
+  }
+
+  .rbac-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .rbac-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .rbac-field > label { font-size: 13px; font-weight: 600; color: var(--ant-color-text); line-height: 1.35; }
+  .rbac-field .ant-input { height: 36px; padding: 7px 12px; line-height: 20px; width: 100%; box-sizing: border-box; }
+  .rbac-field .ant-select { height: 36px; padding: 7px 38px 7px 12px; line-height: 20px; width: 100%; box-sizing: border-box; }
+
+  .rbac-role-summary {
+    padding: 12px 14px; border-radius: 12px;
+    background: var(--color-background-secondary-default);
+    border: 1px solid var(--ant-color-split);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .rbac-role-summary-desc { font-size: 13px; color: var(--color-text-secondary); line-height: 1.5; }
+
+  /* ---- 区域多选芯片 ---- */
+  .rbac-chip-group { display: flex; flex-wrap: wrap; gap: 8px; }
+  .rbac-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 36px; padding: 6px 12px;
+    border: 1px solid var(--ant-color-border); border-radius: 10px;
+    background: var(--ant-color-bg-container); font-size: 13.5px; color: var(--ant-color-text);
+    cursor: pointer; user-select: none; transition: border-color .15s, background .15s, color .15s;
+  }
+  .rbac-chip input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--ant-primary, #1677ff); }
+  .rbac-chip:has(input:checked) {
+    border-color: var(--ant-primary, #1677ff);
+    background: var(--color-pill-tab-blue-selected-background, #eff6ff);
+    color: var(--color-button-ghost-foreground, #1d4ed8);
+    font-weight: 600;
+  }
+  .rbac-chip.is-matched { border-style: dashed; border-color: #16a34a; }
+
+  /* ---- 110 家标准门店可搜索多选器 ---- */
+  .rbac-store-box {
+    border: 1px solid var(--ant-color-split); border-radius: 12px;
+    padding: 12px; background: var(--color-background-secondary-default);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .rbac-selected-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 24px; align-items: center; }
+  .rbac-sel-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 10px; border-radius: 999px;
+    background: var(--color-pill-tab-blue-selected-background, #eff6ff);
+    color: var(--color-button-ghost-foreground, #1d4ed8);
+    font-size: 12.5px; font-weight: 600;
+  }
+  .rbac-sel-pill button {
+    border: 0; background: transparent; color: inherit; cursor: pointer;
+    padding: 0; width: 16px; height: 16px; line-height: 1; font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
+  }
+  .rbac-store-list {
+    max-height: 210px; overflow-y: auto; overscroll-behavior: contain;
+    background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-split);
+    border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .rbac-store-item {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px;
+    cursor: pointer; font-size: 13px; color: var(--ant-color-text);
+  }
+  .rbac-store-item[hidden] { display: none !important; }
+  @media (hover: hover) {
+    .rbac-store-item:hover { background: var(--color-dropdown-item-hover-background); }
+  }
+  .rbac-store-item input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--ant-primary, #1677ff); }
+  .rbac-store-meta { margin-left: auto; font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; }
+
+  /* ---- 折叠高级设置 ---- */
+  .rbac-adv-fold {
+    border: 1px solid var(--ant-color-split); border-radius: 12px;
+    background: var(--color-background-secondary-default); padding: 12px 14px;
+  }
+  .rbac-adv-fold > summary {
+    cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--ant-color-text);
+    list-style: none; display: flex; align-items: center; justify-content: space-between;
+  }
+  .rbac-adv-fold > summary::-webkit-details-marker { display: none; }
+  .rbac-adv-body { margin-top: 12px; display: flex; flex-direction: column; gap: 14px; }
+
+  @media (max-width: 860px) {
+    .rbac-filter-row { flex-direction: column; align-items: stretch; }
+    .rbac-filter-grow, .rbac-filter-sel { flex: none; width: 100%; min-width: 0; }
+    .rbac-filter-actions { margin-left: 0; width: 100%; }
+    .rbac-filter-actions > .ant-btn { flex: 1 1 0; }
+    .rbac-grid-2 { grid-template-columns: 1fr; }
+    .acct-ops-wrap { width: 100%; flex-wrap: wrap; }
+    .rbac-modal-hd, .rbac-modal-bd, .rbac-modal-ft { padding-left: 16px; padding-right: 16px; }
   }
 </style>
 
 <header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页"
         {% if msg %}data-af-toast="success"{% endif %} data-af-toast-text="操作已完成">
   <div class="ant-page-header-heading">
-    <h1>账号管理</h1>
+    <h1>权限与账号管理</h1>
     <div class="ant-page-header-meta">当前管理员：{{ actor_display }}</div>
   </div>
+  {% if configured %}
+  <div class="ant-page-header-actions">
+    <button type="button" class="ant-btn ant-btn-primary" id="btn-open-create-account">
+      <svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>新建账号
+    </button>
+  </div>
+  {% endif %}
 </header>
 
 {% if msg %}<div class="ant-alert ant-alert-success ant-mb-4" role="status"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
