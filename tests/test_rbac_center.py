@@ -192,6 +192,11 @@ def test_permission_center_template_binding_store_picker_and_zero_phone_ui(monke
     html = r_page.get_data(as_text=True)
     assert "max-width: 1280px" not in html
     assert "五类用户群体权限模板" in html
+    assert "当前管理员：" not in html
+    assert 'id="acct-table" data-ds-primary' in html
+    assert 'id="role-template-table" data-ds-primary data-cards="off"' in html
+    assert "table-layout: fixed;" in html
+    assert "DMS 同步" in html and "VIP 保养" in html
     assert "华中区（本区可写）" in html
     assert "未绑定门店" in html
     assert "猛士汽车武汉光谷用户中心" in html

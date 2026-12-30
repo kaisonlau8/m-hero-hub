@@ -27,20 +27,31 @@
 {% endif %}
 
 {# 1) 五类用户群体权限模板矩阵 #}
+{% set _short_app_label = {
+  'district': 'DMS 同步',
+  'contacts': '猛士联络人',
+  'groups': '门店与分群',
+  'heroclaw': 'HeroClaw',
+  'cleaner': '企业微信',
+  'report': '区域报表',
+  'nss': 'NSS 问卷',
+  'accident': '事故车',
+  'vip': 'VIP 保养'
+} %}
 <div class="ant-card ant-mb-4" id="role-templates-card">
   <div class="ant-card-head">
     <h2 class="ant-card-head-title">五类用户群体权限模板</h2>
   </div>
   <div class="ant-card-body">
     <div class="tw ant-table-wrap">
-      <table class="ant-table rbac-matrix-table" id="role-template-table">
+      <table class="ant-table rbac-matrix-table" id="role-template-table" data-ds-primary data-cards="off">
         <thead>
           <tr>
-            <th>用户群体</th>
+            <th class="rbac-role-col">用户群体</th>
             {% for aid in template_app_ids %}
-            <th class="rbac-sys-col">{{ app_label[aid] if aid in app_label else aid }}</th>
+            <th class="rbac-sys-col" title="{{ app_label[aid] if aid in app_label else aid }}">{{ _short_app_label.get(aid, app_label[aid] if aid in app_label else aid) }}</th>
             {% endfor %}
-            <th style="width:104px;text-align:right">操作</th>
+            <th class="rbac-act-col">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -66,13 +77,13 @@
               </label>
             </td>
             {% endfor %}
-            <td style="text-align:right;white-space:nowrap">
+            <td class="rbac-act-cell">
               {% if tpl.locked %}
               <span class="ant-tag ant-tag-processing">全部系统</span>
               {% else %}
               <form id="tpl-form-{{ tpl.role }}" method="post" action="/admin/accounts/template" style="display:inline;margin:0">
                 <input type="hidden" name="role" value="{{ tpl.role }}">
-                <button type="submit" class="ant-btn ant-btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存模板</button>
+                <button type="submit" class="ant-btn ant-btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存</button>
               </form>
               {% endif %}
             </td>
@@ -131,7 +142,7 @@
     </div>
 
     <div class="tw ant-table-wrap ant-table-wrap-cards">
-      <table class="ant-table-cards acct-table" id="acct-table">
+      <table class="ant-table-cards acct-table" id="acct-table" data-ds-primary>
         <thead>
           <tr>
             <th data-card-title>姓名</th>
@@ -219,29 +230,27 @@
   </div>
 </div>
 
-{# 3) 最近操作记录（折叠） #}
-<div class="ant-card">
-  <div class="ant-card-body">
-    <div class="tw ant-table-wrap ds-collapse" data-ds-title="最近操作记录" data-ds-count="{{ audit|length }}">
-      <table class="ant-table ant-table-small ant-table-cards">
-        <thead>
-          <tr><th data-card-title>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th></tr>
-        </thead>
-        <tbody>
-          {% for a in audit %}
-          <tr>
-            <td data-label="时间">{{ a.ts }}</td>
-            <td data-label="操作人">{{ a.actor_label if a.actor_label is defined else a.actor }}</td>
-            <td data-label="动作">{{ a.action_label if a.action_label is defined else a.action }}{% if not a.ok %} <span class="ant-tag ant-tag-error">失败</span>{% endif %}</td>
-            <td data-label="对象">{{ a.target_label if a.target_label is defined else a.target }}</td>
-            <td data-label="详情">{{ a.detail_text if a.detail_text is defined else a.detail }}</td>
-          </tr>
-          {% else %}
-          <tr><td colspan="5" class="muted">暂无操作记录</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+{# 3) 最近操作记录（独立平级折叠卡片，严禁外层再套 .ant-card） #}
+<div class="ds-collapse ant-mb-4" data-ds-title="最近操作记录" data-ds-count="{{ audit|length }}">
+  <div class="tw ant-table-wrap">
+    <table class="ant-table ant-table-small ant-table-cards">
+      <thead>
+        <tr><th data-card-title>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th></tr>
+      </thead>
+      <tbody>
+        {% for a in audit %}
+        <tr>
+          <td data-label="时间">{{ a.ts }}</td>
+          <td data-label="操作人">{{ a.actor_label if a.actor_label is defined else a.actor }}</td>
+          <td data-label="动作">{{ a.action_label if a.action_label is defined else a.action }}{% if not a.ok %} <span class="ant-tag ant-tag-error">失败</span>{% endif %}</td>
+          <td data-label="对象">{{ a.target_label if a.target_label is defined else a.target }}</td>
+          <td data-label="详情">{{ a.detail_text if a.detail_text is defined else a.detail }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="muted">暂无操作记录</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 

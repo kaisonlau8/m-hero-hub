@@ -5,10 +5,15 @@
 {% block spin_tip %}正在加载账号…{% endblock %}
 {% block body %}
 <style>
-  /* ---- 五类用户群体权限模板矩阵 ---- */
+  /* ---- 五类用户群体权限模板矩阵（1280px+ 桌面零横向截断，100% 同屏完整可见） ---- */
+  .rbac-matrix-table { width: 100%; table-layout: fixed; }
   .rbac-matrix-table th, .rbac-matrix-table td { vertical-align: middle; }
-  .rbac-matrix-table th.rbac-sys-col, .rbac-matrix-table td.rbac-sys-col { text-align: center; min-width: 78px; padding: 10px 6px; }
-  .rbac-role-cell { min-width: 156px; white-space: nowrap; }
+  .rbac-matrix-table th.rbac-role-col, .rbac-matrix-table td.rbac-role-cell { width: 184px; padding: 10px 10px 10px 14px; white-space: nowrap; }
+  .rbac-matrix-table th.rbac-sys-col, .rbac-matrix-table td.rbac-sys-col { text-align: center; padding: 10px 4px; font-size: 13px; line-height: 1.35; white-space: normal; word-break: keep-all; }
+  .rbac-matrix-table th.rbac-act-col, .rbac-matrix-table td.rbac-act-cell { width: 92px; padding: 10px 14px 10px 6px; text-align: right; white-space: nowrap; }
+  @media (max-width: 1080px) {
+    .rbac-matrix-table { table-layout: auto; min-width: 880px; }
+  }
   .rbac-role-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
   .rbac-matrix-cb {
     display: inline-flex; align-items: center; justify-content: center;
@@ -179,7 +184,6 @@
         {% if msg %}data-af-toast="success"{% endif %} data-af-toast-text="操作已完成">
   <div class="ant-page-header-heading">
     <h1>权限与账号管理</h1>
-    <div class="ant-page-header-meta">当前管理员：{{ actor_display }}</div>
   </div>
   {% if configured %}
   <div class="ant-page-header-actions">
