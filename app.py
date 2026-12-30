@@ -127,7 +127,7 @@ _SERVICE_DEFS = [
     },
     {
         "id": "contacts",
-        "group": "business",
+        "group": "platform",
         "icon": "team",
         "name": "猛士联络人",
         "desc": "特约店、服务督导与售后负责人通讯录",

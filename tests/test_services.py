@@ -193,6 +193,7 @@ def test_contacts_card_registered_and_always_visible(monkeypatch):
     module = load_app(monkeypatch, auth="on")
     module._auth.cfg.require_app = True
     svc = next(s for s in module._SERVICE_DEFS if s["id"] == "contacts")
+    assert svc["group"] == "platform"
     assert svc["name"] == "猛士联络人"
     assert svc["port"] == 9015
     assert svc["health"] == "/healthz"
@@ -263,7 +264,7 @@ def test_heroclaw_card_registered(monkeypatch):
     assert "heroclaw" in data
 
 
-def test_hub_groups_three_core_mid_platforms(monkeypatch):
+def test_hub_groups_four_core_mid_platforms(monkeypatch):
     module = load_app(monkeypatch)
     module._port_open = lambda *a, **k: True
     module._http_ok = lambda *a, **k: True
@@ -271,7 +272,14 @@ def test_hub_groups_three_core_mid_platforms(monkeypatch):
     assert 'data-group="platform"' in html
     assert "核心中台" in html and "业务应用" in html and "网点与热力图" in html
     platform_ids = [s["id"] for s in module._SERVICE_DEFS if s.get("group") == "platform"]
-    assert platform_ids == ["district", "groups", "heroclaw"]
+    assert platform_ids == ["district", "contacts", "groups", "heroclaw"]
+    # 验证渲染的「核心中台」分组包含全部 4 张卡片
+    plat_start = html.find('data-group="platform"')
+    biz_start = html.find('data-group="business"')
+    assert plat_start != -1 and biz_start > plat_start
+    plat_section = html[plat_start:biz_start]
+    for title in ("DMS 数据同步控制台", "猛士联络人", "门店与用户分群", "HeroClaw通知控制台"):
+        assert title in plat_section
     acct_tpl = (ROOT / "templates" / "accounts_data.html").read_text(encoding="utf-8")
     assert '"heroclaw"' in acct_tpl
 
