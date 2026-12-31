@@ -239,9 +239,9 @@ def test_feishu_otp_full_login_auto_register_ticket_logout_and_ui_compliance(mon
     tkt_data = verify_sso_ticket(sso_sec, tkt_val, now=clk())
     assert tkt_data is not None and tkt_data["name"] == "13900139008" and tkt_data["next"] == "/groups"
 
-    # 4) 全站退出登录 /_auth/logout：清除 mh_sso、mh_hub、reportdb_session 并回到 /_auth/login（绝不跳 Casdoor）
+    # 4) 全站退出登录 /_auth/logout：清除 mh_sso、mh_hub、reportdb_session 并回到 /_auth/login?manual=1（绝不跳 Casdoor / 防飞书端内死循环）
     r_lo = c.get("/_auth/logout", base_url=base_url)
-    assert r_lo.status_code == 302 and r_lo.headers["Location"] == "/_auth/login"
+    assert r_lo.status_code == 302 and r_lo.headers["Location"] == "/_auth/login?manual=1"
     lo_cookies = "\n".join(r_lo.headers.getlist("Set-Cookie"))
     for cname in ("mh_sso=;", "mh_hub=;", "reportdb_session=;"):
         assert cname in lo_cookies
@@ -270,3 +270,152 @@ def test_feishu_otp_full_login_auto_register_ticket_logout_and_ui_compliance(mon
     assert r_up.status_code == 302
     b = get_account_binding("13900139008", str(pol_file))
     assert b.get("global_role") == "supervisor" and b["regions"] == ["华东区"]
+
+
+def test_feishu_oauth_full_flow_candidate_match_auto_register_disabled_ua_antiloop_csrf(monkeypatch, tmp_path: Path):
+    import hashlib
+    import urllib.parse
+
+    module, pol_file, sso_sec = _load_otp_hub(monkeypatch, tmp_path)
+    monkeypatch.setenv("HEROCLAW_FEISHU_APP_ID", "cli_a999_feishu")
+    monkeypatch.setenv("HEROCLAW_FEISHU_APP_SECRET", "sec_a999_feishu")
+
+    clk = _Clock()
+    module._auth.cfg.clock = clk
+    fake_cd = _FakeCasdoor()
+    fake_cd.add_user("13800138001", "刘明轩", "Pass123456", need_update_password=False, phone="")
+    fake_cd.set_membership("mhero-admin", "13800138001", True)
+    fake_cd.add_user("13800138099", "停用员工", "Pass123456", need_update_password=False, phone="13800138099")
+    fake_cd.set_forbidden("13800138099", True)
+
+    audit_file = tmp_path / "accounts-audit.log"
+    svc = AccountService(fake_cd, audit_path=str(audit_file), overrides_path="")
+    module.app.config["ACCOUNT_SERVICE"] = svc
+
+    base_url = "https://sso-after-sales.m-hero.com"
+    c = module.app.test_client()
+
+    # 1) 普通浏览器访问 /_auth/login：展示「飞书一键登录」主按钮 + 分割线 + 验证码表单，零工程词、JS 语法通过
+    r_pc = c.get("/_auth/login?next=%2Freport%2F", base_url=base_url, headers={"User-Agent": "Mozilla/5.0 Chrome/125"})
+    assert r_pc.status_code == 200
+    pc_html = r_pc.get_data(as_text=True)
+    assert "飞书一键登录" in pc_html and "或使用飞书验证码登录" in pc_html
+    assert "/_auth/feishu/login?next=%2Freport%2F" in pc_html
+    assert "▼" not in pc_html and "▾" not in pc_html
+    visible_pc = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", "", pc_html, flags=re.S | re.I)
+    visible_pc = re.sub(r"<[^>]+>", " ", visible_pc)
+    for tech in ("OAuth", "Casdoor", "HeroClaw", "OIDC", "open_id", "SQLite", "JSON"):
+        assert tech not in visible_pc
+    for idx, src in enumerate(re.findall(r"<script(?![^>]*src=)[^>]*>(.*?)</script>", pc_html, flags=re.S | re.I)):
+        js_file = tmp_path / f"oauth_login_{idx}.js"
+        js_file.write_text(src, encoding="utf-8")
+        proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+
+    # 2) 飞书内嵌浏览器（UA 含 Lark/ 或 Feishu/）：无感自动 302 跳转 /_auth/feishu/login；带 ?manual=1 或 ?err= 时停止自动跳防死循环
+    feishu_ua = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Lark/7.22.0"}
+    r_auto = c.get("/_auth/login?next=%2Fcontacts%2F", base_url=base_url, headers=feishu_ua)
+    assert r_auto.status_code == 302
+    assert r_auto.headers["Location"] == "/_auth/feishu/login?next=%2Fcontacts%2F"
+
+    r_manual = c.get("/_auth/login?manual=1", base_url=base_url, headers=feishu_ua)
+    assert r_manual.status_code == 200 and "飞书一键登录" in r_manual.get_data(as_text=True)
+
+    r_err = c.get("/_auth/login?err=%E5%B7%B2%E5%8F%96%E6%B6%88", base_url=base_url, headers={"User-Agent": "Feishu/7.10"})
+    assert r_err.status_code == 200 and "已取消" in r_err.get_data(as_text=True)
+
+    # 3) GET /_auth/feishu/login：重定向飞书授权页，redirect_uri 严格等于统一网关回调地址，下发 HttpOnly SameSite=Lax Cookie
+    r_go = c.get("/_auth/feishu/login?next=%2Fadmin%2Faccounts", base_url=base_url)
+    assert r_go.status_code == 302
+    loc = r_go.headers["Location"]
+    assert loc.startswith("https://accounts.feishu.cn/open-apis/authen/v1/authorize?")
+    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query)
+    assert qs["client_id"] == ["cli_a999_feishu"]
+    assert qs["redirect_uri"] == ["https://sso-after-sales.m-hero.com/_auth/feishu/callback"]
+    assert qs["response_type"] == ["code"]
+    state_1 = qs["state"][0]
+    st_cookie_hdr = next(h for h in r_go.headers.getlist("Set-Cookie") if h.startswith("mh_feishu_st="))
+    assert "HttpOnly" in st_cookie_hdr and "SameSite=Lax" in st_cookie_hdr
+
+    # 4) CSRF 防护：错误 state 或用户拒绝 -> 302 /_auth/login?manual=1&err=...，严禁死循环
+    r_csrf = c.get(f"/_auth/feishu/callback?code=code_1&state=tampered_state", base_url=base_url)
+    assert r_csrf.status_code == 302
+    assert r_csrf.headers["Location"].startswith("/_auth/login?manual=1&err=")
+
+    r_deny = c.get("/_auth/feishu/callback?error=access_denied", base_url=base_url)
+    assert r_deny.status_code == 302
+    assert r_deny.headers["Location"].startswith("/_auth/login?manual=1&err=")
+
+    # 5) 老账号无 mobile 场景：通过 candidate_phones 经 HeroClaw 精准验真匹配 13800138001，保留 admin 身份并持久化 open_id
+    exchanged_uris: list[str] = []
+    resolver_calls: list[tuple[str, str, list[str]]] = []
+
+    def fake_exchange(aid, asec, code, ruri):
+        assert aid == "cli_a999_feishu" and asec == "sec_a999_feishu"
+        exchanged_uris.append(ruri)
+        return f"uat_{code}"
+
+    userinfo_map = {
+        "uat_adm_code": {"open_id": "ou_admin_lmx", "name": "刘明轩", "mobile": ""},
+        "uat_new_code": {"open_id": "ou_brand_new_staff", "name": "周新员工", "mobile": ""},
+        "uat_dis_code": {"open_id": "ou_disabled_emp", "name": "停用员工", "mobile": ""},
+    }
+
+    def fake_userinfo(tok):
+        return userinfo_map[tok]
+
+    def fake_resolver(oid, name, cands):
+        resolver_calls.append((oid, name, list(cands)))
+        if oid == "ou_admin_lmx" and "13800138001" in cands:
+            return {"ok": True, "found": True, "phone": "13800138001"}
+        if oid == "ou_disabled_emp" and "13800138099" in cands:
+            return {"ok": True, "found": True, "phone": "13800138099"}
+        return {"ok": True, "found": False, "phone": ""}
+
+    module.app.config["FEISHU_TOKEN_EXCHANGER"] = fake_exchange
+    module.app.config["FEISHU_USERINFO_FETCHER"] = fake_userinfo
+    module.app.config["OPENID_RESOLVER"] = fake_resolver
+
+    # 重新发起一次完整登录获取新鲜 state
+    r_go2 = c.get("/_auth/feishu/login?next=%2Fadmin%2Faccounts", base_url=base_url)
+    st_adm = urllib.parse.parse_qs(urllib.parse.urlsplit(r_go2.headers["Location"]).query)["state"][0]
+    r_cb_adm = c.get(f"/_auth/feishu/callback?code=adm_code&state={st_adm}", base_url=base_url)
+    assert r_cb_adm.status_code == 302 and r_cb_adm.headers["Location"] == "/admin/accounts"
+    assert exchanged_uris[-1] == "https://sso-after-sales.m-hero.com/_auth/feishu/callback"
+    assert resolver_calls[-1] == ("ou_admin_lmx", "刘明轩", ["13800138001"])
+    adm_sso_hdr = next(h for h in r_cb_adm.headers.getlist("Set-Cookie") if h.startswith("mh_sso="))
+    adm_sso = verify_sso_token(sso_sec, adm_sso_hdr.split("mh_sso=", 1)[1].split(";", 1)[0], now=clk())
+    assert adm_sso["name"] == "13800138001" and adm_sso["role"] == "admin" and adm_sso["ga"] is True
+    assert get_account_binding("13800138001", str(pol_file)).get("feishu_open_id") == "ou_admin_lmx"
+
+    # 退出后重定向 /_auth/login?manual=1
+    r_lo = c.get("/_auth/logout", base_url=base_url)
+    assert r_lo.status_code == 302 and r_lo.headers["Location"] == "/_auth/login?manual=1"
+
+    # 6) 全新飞书员工（无 mobile 且无匹配老号）：自动注册 fs_<sha256[:16]> 为「用户」，审计零手机号/零 open_id，旧域 next 签发 60s ticket
+    c_new = module.app.test_client()
+    r_go_new = c_new.get(
+        "/_auth/feishu/login?next=https%3A%2F%2Fstore-timeout-cleaner.41box.com%2Fgroups",
+        base_url=base_url,
+    )
+    st_new = urllib.parse.parse_qs(urllib.parse.urlsplit(r_go_new.headers["Location"]).query)["state"][0]
+    r_cb_new = c_new.get(f"/_auth/feishu/callback?code=new_code&state={st_new}", base_url=base_url)
+    assert r_cb_new.status_code == 302
+    new_loc = r_cb_new.headers["Location"]
+    assert new_loc.startswith("https://store-timeout-cleaner.41box.com/_auth/callback?ticket=")
+    expected_uname = f"fs_{hashlib.sha256(b'ou_brand_new_staff').hexdigest()[:16]}"
+    tkt_parsed = verify_sso_ticket(sso_sec, new_loc.split("ticket=", 1)[1], now=clk())
+    assert tkt_parsed["name"] == expected_uname and tkt_parsed["dn"] == "周新员工" and tkt_parsed["role"] == "user"
+    assert get_account_binding(expected_uname, str(pol_file)).get("feishu_open_id") == "ou_brand_new_staff"
+    audit_txt = audit_file.read_text(encoding="utf-8")
+    assert "ou_brand_new_staff" not in audit_txt and "周新员工" in audit_txt
+
+    # 7) 停用账号拦截 403，不签发 mh_sso 且清除 mh_feishu_st，无死循环
+    c_dis = module.app.test_client()
+    r_go_dis = c_dis.get("/_auth/feishu/login?next=%2F", base_url=base_url)
+    st_dis = urllib.parse.parse_qs(urllib.parse.urlsplit(r_go_dis.headers["Location"]).query)["state"][0]
+    r_cb_dis = c_dis.get(f"/_auth/feishu/callback?code=dis_code&state={st_dis}", base_url=base_url)
+    assert r_cb_dis.status_code == 403
+    assert "该账号已被停用，请联系管理员" in r_cb_dis.get_data(as_text=True)
+    dis_cookies = "\n".join(r_cb_dis.headers.getlist("Set-Cookie"))
+    assert "mh_sso=" not in dis_cookies and "mh_feishu_st=;" in dis_cookies

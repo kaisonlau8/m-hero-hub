@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import socket
+import sys
 import threading
 import time
 import urllib.parse
@@ -17,9 +22,12 @@ from pathlib import Path
 
 from flask import Flask, Response, g, jsonify, redirect, render_template, request, send_file, send_from_directory, stream_with_context
 
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 import hub_store
 
-ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, template_folder=str(ROOT / "templates"))
 
 # --- 设计系统（antd-lite.css / sprite.svg，design-system/sync.sh 同步到 ds/）---
@@ -64,7 +72,7 @@ _auth = _mhero_auth_init(
     account_paths=["/admin/accounts*", "/admin/access-requests*", "/admin/announcements*"],
     any_role_paths=["/account/password", "/access-requests/*", "/announcements/*/read"],
     user_get_paths=["/*"],
-    custom_auth_routes={"/login", "/otp/send", "/otp/verify", "/logout"},
+    custom_auth_routes={"/login", "/otp/send", "/otp/verify", "/feishu/login", "/feishu/callback", "/logout"},
     userbar=True,
     userbar_account_url="/account",
     userbar_accounts_url="/admin/accounts",
@@ -1702,6 +1710,246 @@ def _send_otp_via_heroclaw(phone: str, code: str, ttl_minutes: int = 5) -> tuple
         return 502, {"ok": False, "error": "heroclaw_unreachable", "message": "验证码服务暂时不可用，请稍后重试"}
 
 
+_FEISHU_STATE_COOKIE = "mh_feishu_st"
+_FEISHU_STATE_PREFIX = "mhero_feishu_st_v1"
+_FEISHU_STATE_TTL = 600
+
+
+def _feishu_oauth_credentials() -> tuple[str, str]:
+    cfg_id = str(app.config.get("FEISHU_OAUTH_APP_ID") or "").strip()
+    cfg_sec = str(app.config.get("FEISHU_OAUTH_APP_SECRET") or "").strip()
+    if cfg_id and cfg_sec:
+        return cfg_id, cfg_sec
+    for id_k, sec_k in (
+        ("HEROCLAW_FEISHU_APP_ID", "HEROCLAW_FEISHU_APP_SECRET"),
+        ("MHERO_FEISHU_APP_ID", "MHERO_FEISHU_APP_SECRET"),
+        ("FEISHU_APP_ID", "FEISHU_APP_SECRET"),
+    ):
+        aid = (os.getenv(id_k) or "").strip()
+        sec = (os.getenv(sec_k) or "").strip()
+        if aid and sec:
+            return aid, sec
+    return "", ""
+
+
+def _hub_gateway_base() -> str:
+    from mhero_auth.core import GATEWAY_HOST
+    raw_host = (request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or "").split(",")[0].strip()
+    host_only = raw_host.split("/")[0].split(":")[0].lower()
+    if host_only == GATEWAY_HOST:
+        return f"https://{GATEWAY_HOST}"
+    if raw_host and host_only not in ("", "localhost", "127.0.0.1"):
+        scheme = "https" if _is_https_request() else (request.scheme or "http")
+        return f"{scheme}://{raw_host}".rstrip("/")
+    base_cfg = (os.getenv("MHERO_AUTH_BASE_URL") or os.getenv("MHERO_PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    if base_cfg:
+        return base_cfg
+    scheme = "https" if _is_https_request() else "http"
+    return f"{scheme}://{raw_host or '127.0.0.1:9004'}".rstrip("/")
+
+
+def _normalize_cn_mobile(raw) -> str:
+    digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
+    if digits.startswith("86") and len(digits) == 13:
+        digits = digits[2:]
+    return digits if (len(digits) == 11 and digits.startswith("1")) else ""
+
+
+def _b64e(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+
+def _b64d(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _sign_feishu_state(payload: dict) -> str:
+    sec = _hub_sso_secret()
+    body = _b64e(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    mac = hmac.new(sec.encode("utf-8"), (_FEISHU_STATE_PREFIX + "." + body).encode("utf-8"), hashlib.sha256).digest()
+    return body + "." + _b64e(mac)
+
+
+def _verify_feishu_state(token: str) -> dict | None:
+    if not token or "." not in token:
+        return None
+    sec = _hub_sso_secret()
+    try:
+        body, mac = token.rsplit(".", 1)
+        exp_mac = hmac.new(sec.encode("utf-8"), (_FEISHU_STATE_PREFIX + "." + body).encode("utf-8"), hashlib.sha256).digest()
+        if not hmac.compare_digest(_b64e(exp_mac), mac):
+            return None
+        data = json.loads(_b64d(body).decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        if float(data.get("exp") or 0) < _auth.cfg.clock():
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def _build_feishu_state_cookie(val: str, max_age: int, *, secure: bool) -> str:
+    parts = [
+        f"{_FEISHU_STATE_COOKIE}={val}",
+        "Path=/_auth",
+        "HttpOnly",
+        "SameSite=Lax",
+        f"Max-Age={int(max_age)}",
+    ]
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def _is_feishu_webview() -> bool:
+    ua = request.headers.get("User-Agent") or ""
+    return ("Lark/" in ua) or ("Feishu/" in ua)
+
+
+def _safe_next_param(raw_next: str) -> str:
+    nxt = str(raw_next or "").strip()
+    if not nxt:
+        return "/"
+    if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt and not nxt.startswith("/_auth"):
+        return nxt
+    from mhero_auth.core import is_allowed_return_url
+    if is_allowed_return_url(nxt, extra_hosts=_auth.cfg.allowed_return_hosts):
+        return nxt
+    return "/"
+
+
+def _build_sso_session_payload(acct: dict) -> dict:
+    now = _auth.cfg.clock()
+    life = int(_auth.cfg.session_hours * 3600)
+    role = str(acct.get("level") or "user")
+    return {
+        "sub": str(acct["name"]),
+        "name": str(acct["name"]),
+        "dn": str(acct.get("display") or acct["name"]),
+        "em": str(acct.get("email") or ""),
+        "role": role,
+        "ga": (role == "admin"),
+        "gr": (role == "readonly_admin"),
+        "ap": list(acct.get("apps") or ()),
+        "iat": now,
+        "exp": now + life,
+        "rv": 0.0,
+    }
+
+
+def _attach_sso_cookies(resp, sso_payload: dict) -> None:
+    from mhero_auth.core import build_sso_cookie, sign_sso_token
+    life = int(_auth.cfg.session_hours * 3600)
+    sso_sec = _auth.cfg.sso_secret or _auth.cfg.session_secret
+    sso_tok = sign_sso_token(sso_sec, sso_payload)
+    hub_tok = _auth._sign({**sso_payload, "app": "hub"})
+    is_sec = _is_https_request()
+    resp.headers.add(
+        "Set-Cookie",
+        build_sso_cookie(sso_tok, secure=is_sec, max_age=life, cookie_name=_auth.cfg.sso_cookie_name, domain=_auth.cfg.cookie_domain),
+    )
+    resp.headers.add("Set-Cookie", _auth._cookie(_auth.cfg.cookie_name, hub_tok, life))
+
+
+def _exchange_feishu_oauth_token(app_id: str, app_secret: str, code: str, redirect_uri: str) -> str:
+    custom = app.config.get("FEISHU_TOKEN_EXCHANGER")
+    if custom is not None:
+        return str(custom(app_id, app_secret, code, redirect_uri) or "").strip()
+    body = json.dumps(
+        {
+            "grant_type": "authorization_code",
+            "client_id": app_id,
+            "client_secret": app_secret,
+            "code": code,
+            "redirect_uri": redirect_uri,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
+        data=body,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=12.0) as resp:
+        parsed = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+    if isinstance(parsed, dict):
+        code_val = parsed.get("code")
+        if code_val not in (None, 0, "0"):
+            raise RuntimeError(str(parsed.get("error_description") or parsed.get("msg") or "飞书授权换取令牌失败"))
+        tok = str(parsed.get("access_token") or ((parsed.get("data") or {}).get("access_token") if isinstance(parsed.get("data"), dict) else "") or "").strip()
+        if tok:
+            return tok
+    raise RuntimeError("飞书未返回有效访问令牌")
+
+
+def _fetch_feishu_oauth_userinfo(access_token: str) -> dict:
+    custom = app.config.get("FEISHU_USERINFO_FETCHER")
+    if custom is not None:
+        res = custom(access_token)
+        return dict(res) if isinstance(res, dict) else {}
+    req = urllib.request.Request(
+        "https://open.feishu.cn/open-apis/authen/v1/user_info",
+        headers={"Authorization": f"Bearer {access_token}"},
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=12.0) as resp:
+        parsed = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+    if not isinstance(parsed, dict):
+        raise RuntimeError("飞书用户信息格式无效")
+    code_val = parsed.get("code")
+    if code_val not in (None, 0, "0"):
+        raise RuntimeError(str(parsed.get("msg") or "读取飞书用户信息失败"))
+    data = parsed.get("data") if isinstance(parsed.get("data"), dict) else parsed
+    return {
+        "open_id": str(data.get("open_id") or "").strip(),
+        "name": str(data.get("name") or data.get("en_name") or "").strip(),
+        "mobile": _normalize_cn_mobile(data.get("mobile") or ""),
+    }
+
+
+def _resolve_open_id_via_heroclaw(open_id: str, feishu_name: str, candidate_phones: list[str]) -> str:
+    custom = app.config.get("OPENID_RESOLVER")
+    if custom is not None:
+        res = custom(open_id, feishu_name, candidate_phones)
+        if isinstance(res, dict):
+            return _normalize_cn_mobile(res.get("phone") or "")
+        return _normalize_cn_mobile(res or "")
+    hc_url = (os.getenv("MHERO_HEROCLAW_URL") or "http://127.0.0.1:9017").strip().rstrip("/")
+    hc_tok = (os.getenv("MHERO_HEROCLAW_TOKEN") or "").strip()
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    if hc_tok:
+        headers["Authorization"] = f"Bearer {hc_tok}"
+    body = json.dumps(
+        {
+            "open_id": open_id,
+            "name": feishu_name,
+            "candidate_phones": list(candidate_phones),
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(f"{hc_url}/api/v1/auth/resolve-open-id", data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            parsed = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+            if isinstance(parsed, dict) and parsed.get("ok") and parsed.get("phone"):
+                return _normalize_cn_mobile(parsed.get("phone"))
+    except Exception:
+        pass
+    return ""
+
+
+def _feishu_login_fail_redirect(err_msg: str, next_url: str = ""):
+    params: dict[str, str] = {"manual": "1", "err": str(err_msg or "飞书登录失败，请重试或改用验证码登录")[:160]}
+    safe_nxt = _safe_next_param(next_url) if next_url else ""
+    if safe_nxt and safe_nxt != "/":
+        params["next"] = safe_nxt
+    resp = redirect("/_auth/login?" + urllib.parse.urlencode(params), code=302)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers.add("Set-Cookie", _build_feishu_state_cookie("", 0, secure=_is_https_request()))
+    return resp
+
+
 @app.get("/_auth/login")
 def otp_login_page():
     raw_next = (request.args.get("next") or "/").strip()
@@ -1721,8 +1969,163 @@ def otp_login_page():
             "rv": 0.0,
         }
         return redirect(_resolve_post_login_redirect(raw_next, sso_payload), code=302)
-    resp = Response(render_template("login_otp.html", next_url=raw_next or "/"), mimetype="text/html")
+
+    app_id, app_secret = _feishu_oauth_credentials()
+    feishu_oauth_enabled = bool(app_id and app_secret)
+    manual = (request.args.get("manual") or "").strip() == "1"
+    initial_err = (request.args.get("err") or "").strip()[:160]
+    safe_next = _safe_next_param(raw_next)
+    feishu_login_url = "/_auth/feishu/login" + (
+        ("?" + urllib.parse.urlencode({"next": safe_next})) if safe_next and safe_next != "/" else ""
+    )
+
+    # 飞书内嵌浏览器自动无感触发 OAuth（带 ?manual=1 或 ?err= 时停止自动跳，彻底防死循环）
+    if feishu_oauth_enabled and _is_feishu_webview() and not manual and not initial_err:
+        auto_resp = redirect(feishu_login_url, code=302)
+        auto_resp.headers["Cache-Control"] = "no-store"
+        return auto_resp
+
+    resp = Response(
+        render_template(
+            "login_otp.html",
+            next_url=safe_next,
+            feishu_oauth_enabled=feishu_oauth_enabled,
+            feishu_login_url=feishu_login_url,
+            initial_err=initial_err,
+        ),
+        mimetype="text/html",
+    )
     resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/_auth/feishu/login")
+def feishu_oauth_login():
+    raw_next = _safe_next_param((request.args.get("next") or "/").strip())
+    app_id, app_secret = _feishu_oauth_credentials()
+    if not (app_id and app_secret):
+        return _feishu_login_fail_redirect("飞书一键登录暂未启用，请使用验证码登录", raw_next)
+
+    state_nonce = secrets.token_urlsafe(24)
+    st_cookie_val = _sign_feishu_state(
+        {"st": state_nonce, "next": raw_next, "exp": _auth.cfg.clock() + _FEISHU_STATE_TTL}
+    )
+    redirect_uri = f"{_hub_gateway_base()}/_auth/feishu/callback"
+    auth_url = "https://accounts.feishu.cn/open-apis/authen/v1/authorize?" + urllib.parse.urlencode(
+        {
+            "client_id": app_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "state": state_nonce,
+        }
+    )
+    resp = redirect(auth_url, code=302)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers.add(
+        "Set-Cookie",
+        _build_feishu_state_cookie(st_cookie_val, _FEISHU_STATE_TTL, secure=_is_https_request()),
+    )
+    return resp
+
+
+@app.get("/_auth/feishu/callback")
+def feishu_oauth_callback():
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+
+    err_param = (request.args.get("error") or "").strip()
+    if err_param:
+        return _feishu_login_fail_redirect("已取消飞书登录，您可以重新授权或改用验证码登录")
+
+    code = (request.args.get("code") or "").strip()
+    state = (request.args.get("state") or "").strip()
+    raw_cookie = (request.cookies.get(_FEISHU_STATE_COOKIE) or "").strip()
+    st_data = _verify_feishu_state(raw_cookie)
+    if st_data is None or not state or not hmac.compare_digest(str(st_data.get("st") or ""), state):
+        return _feishu_login_fail_redirect("登录状态校验失败或已过期，请重新点击飞书登录")
+
+    raw_next = _safe_next_param(str(st_data.get("next") or "/"))
+    if not code:
+        return _feishu_login_fail_redirect("未获取到飞书登录授权码，请重试", raw_next)
+
+    app_id, app_secret = _feishu_oauth_credentials()
+    if not (app_id and app_secret):
+        return _feishu_login_fail_redirect("飞书登录服务暂未配置，请改用验证码登录", raw_next)
+
+    redirect_uri = f"{_hub_gateway_base()}/_auth/feishu/callback"
+    try:
+        access_token = _exchange_feishu_oauth_token(app_id, app_secret, code, redirect_uri)
+        user_info = _fetch_feishu_oauth_userinfo(access_token)
+    except Exception:
+        app.logger.exception("feishu oauth token/userinfo exchange failed")
+        return _feishu_login_fail_redirect("飞书授权校验失败，请重试或改用验证码登录", raw_next)
+
+    open_id = str(user_info.get("open_id") or "").strip()
+    feishu_name = str(user_info.get("name") or "").strip()
+    mobile = _normalize_cn_mobile(user_info.get("mobile") or "")
+    if not open_id:
+        return _feishu_login_fail_redirect("未能识别您的飞书账号信息，请改用验证码登录", raw_next)
+
+    svc = get_account_service()
+    if svc is None:
+        return _feishu_login_fail_redirect("账号服务暂不可用，请联系管理员", raw_next)
+
+    candidate_phone = ""
+    if not mobile:
+        candidates: list[str] = []
+        if feishu_name:
+            try:
+                for u in svc.c.list_users():
+                    if not isinstance(u, dict):
+                        continue
+                    disp = str(u.get("displayName") or "").strip()
+                    if disp != feishu_name:
+                        continue
+                    for raw_p in (u.get("name"), u.get("phone")):
+                        d = _normalize_cn_mobile(raw_p)
+                        if d and d not in candidates:
+                            candidates.append(d)
+            except Exception:
+                pass
+        candidate_phone = _resolve_open_id_via_heroclaw(open_id, feishu_name, candidates)
+
+    try:
+        acct = svc.register_or_load_feishu_oauth_user(
+            open_id,
+            feishu_name,
+            mobile=mobile,
+            candidate_phone=candidate_phone,
+            policy_file=_active_policy_path(),
+        )
+    except AccountError as exc:
+        if exc.status == 403:
+            feishu_login_url = "/_auth/feishu/login" + (
+                ("?" + urllib.parse.urlencode({"next": raw_next})) if raw_next and raw_next != "/" else ""
+            )
+            resp = Response(
+                render_template(
+                    "login_otp.html",
+                    next_url=raw_next,
+                    feishu_oauth_enabled=True,
+                    feishu_login_url=feishu_login_url,
+                    initial_err=str(exc),
+                ),
+                status=403,
+                mimetype="text/html",
+            )
+            resp.headers["Cache-Control"] = "no-store"
+            resp.headers.add("Set-Cookie", _build_feishu_state_cookie("", 0, secure=_is_https_request()))
+            return resp
+        return _feishu_login_fail_redirect(str(exc), raw_next)
+    except CasdoorError:
+        return _feishu_login_fail_redirect("账号服务暂时不可用，请稍后重试", raw_next)
+
+    sso_payload = _build_sso_session_payload(acct)
+    dest = _resolve_post_login_redirect(raw_next, sso_payload)
+    resp = redirect(dest, code=302)
+    resp.headers["Cache-Control"] = "no-store"
+    _attach_sso_cookies(resp, sso_payload)
+    resp.headers.add("Set-Cookie", _build_feishu_state_cookie("", 0, secure=_is_https_request()))
     return resp
 
 
@@ -1803,35 +2206,12 @@ def otp_verify():
     except CasdoorError:
         return jsonify({"ok": False, "error": "account_backend_error", "message": "账号服务暂时不可用，请稍后重试"}), 502
 
-    now = _auth.cfg.clock()
-    life = int(_auth.cfg.session_hours * 3600)
-    role = str(acct.get("level") or "user")
-    sso_payload = {
-        "sub": str(acct["name"]),
-        "name": str(acct["name"]),
-        "dn": str(acct.get("display") or acct["name"]),
-        "em": str(acct.get("email") or ""),
-        "role": role,
-        "ga": (role == "admin"),
-        "gr": (role == "readonly_admin"),
-        "ap": list(acct.get("apps") or ()),
-        "iat": now,
-        "exp": now + life,
-        "rv": 0.0,
-    }
-    sso_sec = _auth.cfg.sso_secret or _auth.cfg.session_secret
-    sso_tok = sign_sso_token(sso_sec, sso_payload)
-    hub_tok = _auth._sign({**sso_payload, "app": "hub"})
-    is_sec = _is_https_request()
+    sso_payload = _build_sso_session_payload(acct)
     dest = _resolve_post_login_redirect(raw_next, sso_payload)
 
     resp = jsonify({"ok": True, "redirect": dest, "is_new_user": bool(acct.get("is_new_user"))})
     resp.headers["Cache-Control"] = "no-store"
-    resp.headers.add(
-        "Set-Cookie",
-        build_sso_cookie(sso_tok, secure=is_sec, max_age=life, cookie_name=_auth.cfg.sso_cookie_name, domain=_auth.cfg.cookie_domain),
-    )
-    resp.headers.add("Set-Cookie", _auth._cookie(_auth.cfg.cookie_name, hub_tok, life))
+    _attach_sso_cookies(resp, sso_payload)
     return resp, 200
 
 
@@ -1839,13 +2219,14 @@ def otp_verify():
 def otp_logout():
     from mhero_auth.core import clear_sso_cookie
     is_sec = _is_https_request()
-    resp = redirect("/_auth/login", code=302)
+    resp = redirect("/_auth/login?manual=1", code=302)
     resp.headers["Cache-Control"] = "no-store"
     seen = set()
     for cname in (_auth.cfg.sso_cookie_name, _auth.cfg.cookie_name, *_LOGOUT_CLEAR_COOKIES):
         if cname and cname not in seen:
             seen.add(cname)
             resp.headers.add("Set-Cookie", clear_sso_cookie(secure=is_sec, cookie_name=cname, domain=_auth.cfg.cookie_domain))
+    resp.headers.add("Set-Cookie", _build_feishu_state_cookie("", 0, secure=is_sec))
     return resp
 
 

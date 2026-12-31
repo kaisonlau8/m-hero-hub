@@ -36,7 +36,7 @@
       flex-direction: column;
       align-items: center;
       text-align: center;
-      margin-bottom: 28px;
+      margin-bottom: 24px;
       gap: 12px;
     }
     .otp-brand-logo {
@@ -51,6 +51,66 @@
       line-height: 1.35;
       color: var(--color-text-primary, #0f172a);
       letter-spacing: -0.01em;
+    }
+    .otp-feishu-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+    .otp-feishu-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      width: 100%;
+      height: 44px;
+      padding: 0 18px;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.35;
+      text-decoration: none;
+      box-sizing: border-box;
+      transition: background-color 150ms ease, box-shadow 150ms ease;
+    }
+    .otp-feishu-btn:hover {
+      text-decoration: none;
+    }
+    .otp-feishu-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.24);
+    }
+    .otp-feishu-ico {
+      width: 18px;
+      height: 18px;
+      flex: none;
+      display: block;
+    }
+    .otp-divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      color: #475569;
+    }
+    .otp-divider::before,
+    .otp-divider::after {
+      content: "";
+      flex: 1 1 auto;
+      height: 1px;
+      background: #e2e8f0;
+    }
+    .otp-submit-secondary {
+      background: #f8fafc;
+      border-color: #cbd5e1;
+      color: #0f172a;
+    }
+    .otp-submit-secondary:hover {
+      background: #f1f5f9;
+      border-color: #94a3b8;
+      color: #0f172a;
     }
     .otp-form {
       display: flex;
@@ -171,10 +231,35 @@
         <h1>猛士售后智能管理</h1>
       </div>
 
+      {% if feishu_oauth_enabled %}
+      <div class="otp-feishu-wrap">
+        {% if initial_err %}
+        <div class="otp-notice is-error" id="otp-notice" role="alert" aria-live="polite">{{ initial_err }}</div>
+        {% else %}
+        <div class="otp-notice" id="otp-notice" role="alert" aria-live="polite" hidden></div>
+        {% endif %}
+        <a class="ant-btn ant-btn-primary otp-feishu-btn" id="feishu-oauth-btn" href="{{ feishu_login_url }}">
+          <svg class="otp-feishu-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4.2 5.4L13.8 11.1L19.8 6.4L11.7 3.8L4.2 5.4Z" fill="currentColor" fill-opacity="0.95"/>
+            <path d="M4.2 5.4L10.3 15.1L13.8 11.1L4.2 5.4Z" fill="currentColor" fill-opacity="0.72"/>
+            <path d="M10.3 15.1L19.8 19.6L16.2 10.6L10.3 15.1Z" fill="currentColor" fill-opacity="0.88"/>
+          </svg>
+          <span>飞书一键登录</span>
+        </a>
+        <div class="otp-divider" role="separator"><span>或使用飞书验证码登录</span></div>
+      </div>
+      {% endif %}
+
       <form class="otp-form" id="otp-login-form" autocomplete="on" novalidate>
         <input type="hidden" id="otp-next" value="{{ next_url }}">
 
+        {% if not feishu_oauth_enabled %}
+        {% if initial_err %}
+        <div class="otp-notice is-error" id="otp-notice" role="alert" aria-live="polite">{{ initial_err }}</div>
+        {% else %}
         <div class="otp-notice" id="otp-notice" role="alert" aria-live="polite" hidden></div>
+        {% endif %}
+        {% endif %}
 
         <div class="otp-field">
           <label for="otp-phone">飞书绑定手机号</label>
@@ -209,7 +294,7 @@
           </div>
         </div>
 
-        <button type="submit" class="ant-btn ant-btn-primary otp-submit-btn" id="otp-submit-btn">登录</button>
+        <button type="submit" class="ant-btn {{ 'otp-submit-secondary' if feishu_oauth_enabled else 'ant-btn-primary' }} otp-submit-btn" id="otp-submit-btn">登录</button>
         <p class="otp-hint">验证码将发送至您的企业飞书私聊消息</p>
       </form>
     </section>
