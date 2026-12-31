@@ -35,6 +35,7 @@
   }
 
   .anm-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .anm-field[hidden] { display: none !important; }
   .anm-field > label { font-size: 13px; font-weight: 600; color: var(--color-text-primary); }
   .anm-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .anm-chip {
@@ -288,7 +289,7 @@
             <button type="button" class="rte-btn" id="rte-table" title="插入表格"><svg class="ai" aria-hidden="true"><use href="#i-table"/></svg>表格</button>
             <button type="button" class="rte-btn" id="rte-image-btn" title="插入图片"><svg class="ai" aria-hidden="true"><use href="#i-upload"/></svg>插图</button>
             <span class="rte-sep"></span>
-            <button type="button" class="rte-btn" data-cmd="undo" title="撤销"><svg class="ai" aria-hidden="true"><use href="#i-undo"/></svg></button>
+            <button type="button" class="rte-btn" data-cmd="undo" title="撤销"><svg class="ai" aria-hidden="true"><use href="#i-undo"/></svg>撤销</button>
             <button type="button" class="rte-btn" data-cmd="redo" title="重做">重做</button>
             <button type="button" class="rte-btn" data-cmd="removeFormat" title="清除格式">清除</button>
             <button type="button" class="rte-btn" id="rte-preview-toggle" style="margin-left:auto"><svg class="ai" aria-hidden="true"><use href="#i-eye"/></svg>预览</button>

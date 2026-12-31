@@ -206,7 +206,13 @@ def test_ajax_zero_scroll_account_actions_and_global_rename(monkeypatch, tmp_pat
         assert 'id="hub-refresh"' not in html
         assert "▼" not in html and "▾" not in html
         assert "ant-page-header-sub" not in html.split("<body", 1)[1]
+        assert '<nav class="hub-nav"' not in html
+        assert 'class="hub-nav" role="navigation"' in html
         _check_all_inline_js(html, tmp_path, path.strip("/").replace("/", "_") or "home")
+
+    ann_adm_html = c.get("/admin/announcements", base_url=base).get_data(as_text=True)
+    assert ".anm-field[hidden] { display: none !important; }" in ann_adm_html
+    assert 'data-cmd="undo" title="撤销"><svg class="ai" aria-hidden="true"><use href="#i-undo"/></svg>撤销</button>' in ann_adm_html
 
 
 def test_access_request_card_buttons_signed_quick_approval_and_strict_readonly(monkeypatch, tmp_path: Path):

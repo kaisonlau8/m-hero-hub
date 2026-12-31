@@ -92,6 +92,7 @@
 
   .rbac-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .rbac-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .rbac-field[hidden], .rbac-chip-group[hidden], .rbac-adv-fold[hidden] { display: none !important; }
   .rbac-field > label { font-size: 13px; font-weight: 600; color: var(--ant-color-text); line-height: 1.35; }
   .rbac-field .ant-input { height: 36px; padding: 7px 12px; line-height: 20px; width: 100%; box-sizing: border-box; }
   .rbac-field .ant-select { height: 36px; padding: 7px 38px 7px 12px; line-height: 20px; width: 100%; box-sizing: border-box; }

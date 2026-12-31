@@ -101,7 +101,7 @@
   <header class="ant-header"><div class="in">
     <a class="brand" href="/"><img class="brand-logo" src="/ds/brand/logo-blue.png" srcset="/ds/brand/logo-blue@2x.png 2x" alt="猛士" height="28"><span class="brand-name">猛士售后智能管理</span></a>
     {% if mhero_user and mhero_user.via == 'session' %}
-    <nav class="hub-nav" aria-label="主导航">
+    <div class="hub-nav" role="navigation" aria-label="主导航">
       <a href="/" class="{{ 'cur' if request.path == '/' }}" {% if request.path == '/' %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-home"/></svg>首页</a>
       <a href="/announcements" class="{{ 'cur' if request.path.startswith('/announcements') }}" {% if request.path.startswith('/announcements') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-bell"/></svg>公告中心{% if hub_unread_ann_count %}<span class="hub-badge" id="nav-ann-badge">{{ hub_unread_ann_count }}</span>{% endif %}</a>
       <a href="/access-requests" class="{{ 'cur' if request.path.startswith('/access-requests') }}" {% if request.path.startswith('/access-requests') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>权限申请</a>
@@ -109,7 +109,7 @@
       <a href="/admin/access-requests" class="{{ 'cur' if request.path.startswith('/admin/access-requests') }}" {% if request.path.startswith('/admin/access-requests') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-audit"/></svg>权限审批{% if hub_pending_access_count %}<span class="hub-badge" id="nav-access-badge">{{ hub_pending_access_count }}</span>{% endif %}</a>
       <a href="/admin/announcements" class="{{ 'cur' if request.path.startswith('/admin/announcements') }}" {% if request.path.startswith('/admin/announcements') %}aria-current="page"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-edit"/></svg>公告管理</a>
       {% endif %}
-    </nav>
+    </div>
     {% set _u_scope = hub_user_scope_badge(mhero_user) %}
     <div class="hub-user" data-mhero-userbar="1">
       <button type="button" aria-haspopup="true" aria-expanded="false">
