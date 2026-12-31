@@ -13,7 +13,7 @@
 {% if msg %}<div class="ant-alert ant-alert-success ant-mb-4" id="flash-ok"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
 {% if err %}<div class="ant-alert ant-alert-error ant-mb-4" id="flash-err"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ err }}</div></div>{% endif %}
 
-<div class="ant-card" style="max-width:520px">
+<div class="ant-card" style="max-width:600px">
   <div class="ant-card-head"><h2 class="ant-card-head-title">基本信息</h2></div>
   <div class="ant-card-body">
     <div class="ant-descriptions" style="grid-template-columns:none">
@@ -21,11 +21,26 @@
       {% if not is_phone_account %}
       <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">账号</span><span class="ant-descriptions-item-content" id="acc-name">{{ name }}</span></div>
       {% endif %}
+      {% if role_label %}
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">用户群体</span><span class="ant-descriptions-item-content"><span class="ant-tag {{ 'ant-tag-processing' if role == 'admin' else '' }}">{{ role_label }}</span></span></div>
+      {% endif %}
+      {% if scope_label %}
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">数据与写入范围</span><span class="ant-descriptions-item-content"><span class="ant-tag {{ 'ant-tag-' ~ scope_tone if scope_tone and scope_tone != 'default' else '' }}">{{ scope_label }}</span></span></div>
+      {% endif %}
+      {% if effective_app_labels %}
+      <div class="ant-descriptions-item">
+        <span class="ant-descriptions-item-label">已开放系统</span>
+        <span class="ant-descriptions-item-content" style="display:flex;flex-wrap:wrap;gap:6px">
+          {% for lbl in effective_app_labels %}<span class="ant-tag">{{ lbl }}</span>{% endfor %}
+        </span>
+      </div>
+      {% endif %}
     </div>
   </div>
 </div>
 
-<div class="ant-card" style="max-width:520px">
+{% if login_mode != 'feishu_otp' %}
+<div class="ant-card" style="max-width:600px">
   <div class="ant-card-head"><h2 class="ant-card-head-title">更改密码</h2></div>
   <div class="ant-card-body">
   <form method="post" action="/account/password" autocomplete="off">
@@ -40,12 +55,16 @@
   </form>
   </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block tail %}
+{% if login_mode != 'feishu_otp' %}
 <script>
 (function () {
-  const form = document.getElementById('pw-go').form;
+  var btn = document.getElementById('pw-go');
+  if (!btn || !btn.form) return;
+  const form = btn.form;
   const password = document.getElementById('pw-new');
   const confirmation = document.getElementById('pw-new2');
 
@@ -66,4 +85,5 @@
   });
 })();
 </script>
+{% endif %}
 {% endblock %}

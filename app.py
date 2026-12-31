@@ -51,9 +51,22 @@ def favicon_ico():
     return send_from_directory(str(ROOT / "ds" / "brand"), "favicon.ico")
 
 
-# --- m-hero SSO (Casdoor): inert unless MHERO_AUTH[_HUB]=audit|on is set (see docs/SSO_CASDOOR.md) ---
+# --- m-hero SSO (Casdoor / Feishu OTP): inert unless MHERO_AUTH[_HUB]=audit|on is set ---
 from mhero_auth.flask_adapter import init_app as _mhero_auth_init
-_auth = _mhero_auth_init(app, "hub", default_mode="off", public_get_paths=["/healthz", "/ds/brand/*", "/favicon.ico"], admin_paths=["/admin/*"], account_paths=["/admin/accounts*"], any_role_paths=["/account/password"], user_get_paths=["/*"], userbar=True, userbar_account_url="/account", userbar_accounts_url="/admin/accounts")   # top-right user bar: 账号设置 + 退出登录
+_auth = _mhero_auth_init(
+    app,
+    "hub",
+    default_mode="off",
+    public_get_paths=["/healthz", "/ds/brand/*", "/favicon.ico"],
+    admin_paths=["/admin/*"],
+    account_paths=["/admin/accounts*"],
+    any_role_paths=["/account/password"],
+    user_get_paths=["/*"],
+    custom_auth_routes={"/login", "/otp/send", "/otp/verify", "/logout"},
+    userbar=True,
+    userbar_account_url="/account",
+    userbar_accounts_url="/admin/accounts",
+)   # top-right user bar: 账号设置 + 退出登录
 
 # 默认只写本地入口；公网 URL 放在未入库的 config/services.local.json
 _SERVICE_DEFS = [
@@ -576,6 +589,7 @@ _AUDIT_ACTION_LABELS = {
     "self_password": "修改密码",
     "update_template": "更新角色权限模板",
     "update_binding": "更新账号权限与范围",
+    "feishu_register": "自动注册",
 }
 _ROLE_SCOPE_BADGE = {
     "admin": ("全国全读写", "processing"),
@@ -919,7 +933,12 @@ def accounts_save_binding():
     pol_path = _writable_policy_path()
     try:
         if level != cur_level:
-            svc.set_level(actor.name, target_raw_name, level)
+            svc.set_level(
+                actor.name,
+                target_raw_name,
+                level,
+                force_relogin=(_auth.cfg.login_mode != "feishu_otp"),
+            )
         save_account_binding(
             pol_path,
             name,
@@ -927,6 +946,7 @@ def accounts_save_binding():
             store_codes=store_codes,
             use_template_apps=use_template_apps,
             custom_apps=custom_apps,
+            global_role=level,
         )
         # 同步 Casdoor 系统准入角色（非 admin）
         if level != "admin" and hasattr(svc, "set_apps"):
@@ -1168,15 +1188,280 @@ def _self_session():
 
 
 def _account_render(msg="", err="", status=200):
+    from mhero_auth.policy import TEMPLATE_APP_IDS
     s = _self_session()
     is_ph = _is_phone_str(s.name)
-    display_name = (s.display if (s.display and not _is_phone_str(s.display)) else ("" if is_ph else s.name)) or "用户"
+    display_name = _safe_display_name(s.name, s.display, fallback="用户")
+    scope_lbl, scope_tone, _ = _compute_account_scope(
+        s.role,
+        tuple(getattr(s, "regions", ()) or ()),
+        tuple(getattr(s, "store_codes", ()) or ()),
+        tuple(getattr(s, "store_names", ()) or ()),
+    )
+    eff_ids = list(TEMPLATE_APP_IDS) if s.ga else [a for a in (getattr(s, "apps", ()) or ()) if a in TEMPLATE_APP_IDS]
     resp = Response(
-        render_template("account.html", display=display_name, name=s.name, is_phone_account=is_ph, msg=msg, err=err),
+        render_template(
+            "account.html",
+            display=display_name,
+            name=s.name,
+            is_phone_account=is_ph,
+            role=s.role,
+            role_label=_hub_role_label(s.role),
+            scope_label=scope_lbl,
+            scope_tone=scope_tone,
+            effective_app_labels=[_app_label(a) for a in eff_ids],
+            login_mode=_auth.cfg.login_mode,
+            msg=msg,
+            err=err,
+        ),
         status=status,
         mimetype="text/html",
     )
     resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# ---------------------------------------------------------------- 统一飞书验证码登录（feishu_otp 模式，挂载于 /_auth/* 零 Nginx 冲突）
+_otp_store_singleton = None
+_LOGOUT_CLEAR_COOKIES = (
+    "mh_sso",
+    "mh_hub",
+    "mh_contacts",
+    "mh_heroclaw",
+    "mh_groups",
+    "mh_nss",
+    "mh_cleaner",
+    "mh_accident",
+    "mh_vip",
+    "mh_district",
+    "mh_reportdb",
+    "reportdb_session",
+)
+
+
+def _get_otp_store():
+    global _otp_store_singleton
+    if app.config.get("OTP_STORE") is not None:
+        return app.config["OTP_STORE"]
+    if _otp_store_singleton is None:
+        from mhero_auth.otp import OtpStore, otp_store_path
+        sec = _auth.cfg.sso_secret or _auth.cfg.session_secret or "hub-dev-otp-secret-0000000000000000"
+        p = app.config.get("OTP_FILE") or otp_store_path(overrides_file=_auth.cfg.overrides_file or None)
+        _otp_store_singleton = OtpStore(sec, p)
+    return _otp_store_singleton
+
+
+def _client_ip() -> str:
+    for hdr in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"):
+        val = (request.headers.get(hdr) or "").split(",")[0].strip()
+        if val:
+            return val
+    return str(request.remote_addr or "")
+
+
+def _current_req_host() -> str:
+    raw = (request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or "").split(",")[0].strip()
+    return raw.split("/")[0].split(":")[0].lower()
+
+
+def _is_https_request() -> bool:
+    if _auth.cfg.cookie_secure:
+        return True
+    proto = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    if proto == "https":
+        return True
+    return request.is_secure
+
+
+def _resolve_post_login_redirect(raw_next: str, sso_payload: dict) -> str:
+    from mhero_auth.core import is_allowed_return_url, mint_sso_ticket
+    nxt = str(raw_next or "").strip()
+    if not nxt:
+        return "/"
+    if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt and not nxt.startswith("/_auth"):
+        return nxt
+    if is_allowed_return_url(nxt, extra_hosts=_auth.cfg.allowed_return_hosts):
+        parsed = urllib.parse.urlsplit(nxt)
+        target_host = (parsed.hostname or "").lower()
+        target_path = (parsed.path or "/") + (("?" + parsed.query) if parsed.query else "")
+        if target_host == _current_req_host():
+            return target_path if not target_path.startswith("/_auth") else "/"
+        sso_sec = _auth.cfg.sso_secret or _auth.cfg.session_secret
+        tkt = mint_sso_ticket(sso_sec, {**sso_payload, "next": target_path}, ttl=60, now=_auth.cfg.clock())
+        return f"{parsed.scheme}://{parsed.netloc}/_auth/callback?ticket={urllib.parse.quote(tkt, safe='')}"
+    return "/"
+
+
+def _send_otp_via_heroclaw(phone: str, code: str, ttl_minutes: int = 5) -> tuple[int, dict]:
+    custom_sender = app.config.get("OTP_SENDER")
+    if custom_sender is not None:
+        return custom_sender(phone, code, ttl_minutes)
+    hc_url = (os.getenv("MHERO_HEROCLAW_URL") or "http://127.0.0.1:9017").strip().rstrip("/")
+    hc_tok = (os.getenv("MHERO_HEROCLAW_TOKEN") or "").strip()
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    if hc_tok:
+        headers["Authorization"] = f"Bearer {hc_tok}"
+    body = json.dumps({"phone": phone, "code": code, "ttl_minutes": ttl_minutes}).encode("utf-8")
+    req = urllib.request.Request(f"{hc_url}/api/v1/auth/send-otp", data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return int(resp.status), (json.loads(raw) if raw.strip() else {"ok": True})
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            parsed = {}
+        return int(exc.code), parsed if isinstance(parsed, dict) else {"ok": False, "message": "验证码发送失败，请稍后重试"}
+    except Exception:
+        return 502, {"ok": False, "error": "heroclaw_unreachable", "message": "验证码服务暂时不可用，请稍后重试"}
+
+
+@app.get("/_auth/login")
+def otp_login_page():
+    raw_next = (request.args.get("next") or "/").strip()
+    sess = _self_session()
+    if sess is not None:
+        sso_payload = {
+            "sub": sess.sub or sess.name,
+            "name": sess.name,
+            "dn": sess.display or sess.name,
+            "em": sess.email or "",
+            "role": sess.global_role or sess.role,
+            "ga": bool(sess.ga),
+            "gr": bool(sess.gr),
+            "ap": list(sess.apps or ()),
+            "iat": sess.iat or _auth.cfg.clock(),
+            "exp": sess.exp or (_auth.cfg.clock() + _auth.cfg.session_hours * 3600),
+            "rv": 0.0,
+        }
+        return redirect(_resolve_post_login_redirect(raw_next, sso_payload), code=302)
+    resp = Response(render_template("login_otp.html", next_url=raw_next or "/"), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/_auth/otp/send")
+def otp_send():
+    from mhero_auth.otp import OtpError, generate_otp_code
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    phone = str(payload.get("phone") or "").strip()
+    store = _get_otp_store()
+    ip = _client_ip()
+    try:
+        clean_phone = store.check_can_send(phone, client_ip=ip)
+    except OtpError as exc:
+        return jsonify({"ok": False, "error": exc.code, "message": exc.message, "retry_after": exc.retry_after}), exc.status
+
+    # 停用账号在发码前即直接拒绝，避免无效飞书推送
+    svc = get_account_service()
+    if svc is not None and hasattr(svc, "find_by_phone"):
+        try:
+            existing = svc.find_by_phone(clean_phone)
+            if existing is not None and (existing.get("disabled") or existing.get("deleted")):
+                return jsonify({"ok": False, "error": "account_disabled", "message": "该账号已被停用，请联系管理员"}), 403
+        except Exception:
+            pass
+
+    code = generate_otp_code()
+    ttl_min = max(1, int(store.ttl_seconds // 60))
+    status, res_body = _send_otp_via_heroclaw(clean_phone, code, ttl_minutes=ttl_min)
+    if status != 200 or not res_body.get("ok"):
+        err_code = str(res_body.get("error") or "send_failed")
+        err_msg = str(res_body.get("message") or "验证码发送失败，请稍后重试")
+        return jsonify({"ok": False, "error": err_code, "message": err_msg}), (status if 400 <= status < 600 else 502)
+
+    store.record_challenge(
+        clean_phone,
+        code,
+        client_ip=ip,
+        feishu_name=str(res_body.get("name") or ""),
+        open_id=str(res_body.get("open_id") or ""),
+    )
+    resp = jsonify({"ok": True, "cooldown": store.cooldown_seconds, "ttl_seconds": store.ttl_seconds})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200
+
+
+@app.post("/_auth/otp/verify")
+def otp_verify():
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.core import build_sso_cookie, sign_sso_token
+    from mhero_auth.otp import OtpError
+
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    phone = str(payload.get("phone") or "").strip()
+    code = str(payload.get("code") or "").strip()
+    raw_next = str(payload.get("next") or "/").strip()
+    store = _get_otp_store()
+    try:
+        verified = store.verify_challenge(phone, code)
+    except OtpError as exc:
+        body = {"ok": False, "error": exc.code, "message": exc.message}
+        if exc.remaining_attempts is not None:
+            body["remaining_attempts"] = exc.remaining_attempts
+        return jsonify(body), exc.status
+
+    svc = get_account_service()
+    if svc is None:
+        return jsonify({"ok": False, "error": "service_unavailable", "message": "账号服务未配置，请联系管理员"}), 503
+
+    try:
+        acct = svc.register_or_load_feishu_user(
+            verified["phone"],
+            verified.get("feishu_name", ""),
+            policy_file=_active_policy_path(),
+        )
+    except AccountError as exc:
+        return jsonify({"ok": False, "error": "account_denied", "message": str(exc)}), exc.status
+    except CasdoorError:
+        return jsonify({"ok": False, "error": "account_backend_error", "message": "账号服务暂时不可用，请稍后重试"}), 502
+
+    now = _auth.cfg.clock()
+    life = int(_auth.cfg.session_hours * 3600)
+    role = str(acct.get("level") or "user")
+    sso_payload = {
+        "sub": str(acct["name"]),
+        "name": str(acct["name"]),
+        "dn": str(acct.get("display") or acct["name"]),
+        "em": str(acct.get("email") or ""),
+        "role": role,
+        "ga": (role == "admin"),
+        "gr": (role == "readonly_admin"),
+        "ap": list(acct.get("apps") or ()),
+        "iat": now,
+        "exp": now + life,
+        "rv": 0.0,
+    }
+    sso_sec = _auth.cfg.sso_secret or _auth.cfg.session_secret
+    sso_tok = sign_sso_token(sso_sec, sso_payload)
+    hub_tok = _auth._sign({**sso_payload, "app": "hub"})
+    is_sec = _is_https_request()
+    dest = _resolve_post_login_redirect(raw_next, sso_payload)
+
+    resp = jsonify({"ok": True, "redirect": dest, "is_new_user": bool(acct.get("is_new_user"))})
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers.add(
+        "Set-Cookie",
+        build_sso_cookie(sso_tok, secure=is_sec, max_age=life, cookie_name=_auth.cfg.sso_cookie_name, domain=_auth.cfg.cookie_domain),
+    )
+    resp.headers.add("Set-Cookie", _auth._cookie(_auth.cfg.cookie_name, hub_tok, life))
+    return resp, 200
+
+
+@app.get("/_auth/logout")
+def otp_logout():
+    from mhero_auth.core import clear_sso_cookie
+    is_sec = _is_https_request()
+    resp = redirect("/_auth/login", code=302)
+    resp.headers["Cache-Control"] = "no-store"
+    seen = set()
+    for cname in (_auth.cfg.sso_cookie_name, _auth.cfg.cookie_name, *_LOGOUT_CLEAR_COOKIES):
+        if cname and cname not in seen:
+            seen.add(cname)
+            resp.headers.add("Set-Cookie", clear_sso_cookie(secure=is_sec, cookie_name=cname, domain=_auth.cfg.cookie_domain))
     return resp
 
 

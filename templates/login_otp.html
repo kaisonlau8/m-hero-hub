@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>登录 · 猛士服务运营</title>
+  <link rel="icon" href="/ds/brand/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="16x16" href="/ds/brand/icon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/ds/brand/icon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/ds/brand/icon-180.png">
+  <meta name="theme-color" content="#f5f7fa">
+  <style>{{ ds_css()|safe }}</style>
+  <style>
+    html, body { height: 100%; margin: 0; background: #f5f7fa; }
+    .otp-shell {
+      min-height: 100%;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 16px 24px;
+      box-sizing: border-box;
+    }
+    .otp-card {
+      width: 100%;
+      max-width: 420px;
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+      padding: 36px 32px 32px;
+      box-sizing: border-box;
+    }
+    .otp-brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-bottom: 28px;
+      gap: 12px;
+    }
+    .otp-brand-logo {
+      height: 36px;
+      width: auto;
+      display: block;
+    }
+    .otp-brand h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--color-text-primary, #0f172a);
+      letter-spacing: -0.01em;
+    }
+    .otp-form {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .otp-field {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 0;
+    }
+    .otp-field label {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--color-text-primary, #171717);
+    }
+    .otp-input {
+      width: 100%;
+      height: 44px;
+      padding: 10px 14px;
+      font-size: 15px;
+      line-height: 22px;
+      border: 1px solid var(--ant-color-border, #d9d9d9);
+      border-radius: 10px;
+      background: #ffffff;
+      color: var(--color-text-primary, #0f172a);
+      box-sizing: border-box;
+      font-variant-numeric: tabular-nums;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .otp-input::placeholder {
+      color: #737373;
+    }
+    .otp-input:focus {
+      outline: none;
+      border-color: var(--ant-primary, #1677ff);
+      box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.14);
+    }
+    .otp-code-row {
+      display: flex;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .otp-code-row .otp-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      letter-spacing: 0.14em;
+    }
+    .otp-send-btn {
+      flex: none;
+      min-width: 124px;
+      height: 44px;
+      padding: 0 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.35;
+      white-space: nowrap;
+      justify-content: center;
+    }
+    .otp-submit-btn {
+      width: 100%;
+      height: 44px;
+      margin-top: 4px;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.35;
+      justify-content: center;
+    }
+    .otp-notice {
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      line-height: 1.5;
+      border: 1px solid transparent;
+    }
+    .otp-notice[hidden] { display: none; }
+    .otp-notice.is-error {
+      background: #fef2f2;
+      border-color: #fecaca;
+      color: #991b1b;
+    }
+    .otp-notice.is-success {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+      color: #166534;
+    }
+    .otp-hint {
+      margin: 4px 0 0;
+      text-align: center;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #475569;
+    }
+    .otp-footer {
+      margin-top: 24px;
+      text-align: center;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #475569;
+    }
+    @media (max-width: 480px) {
+      .otp-shell { padding: 20px 16px; }
+      .otp-card { padding: 28px 20px 24px; }
+      .otp-send-btn { min-width: 112px; padding: 0 12px; }
+    }
+  </style>
+</head>
+<body>
+  {{ ds_sprite()|safe }}
+  <main class="otp-shell">
+    <section class="otp-card" aria-label="飞书验证码登录">
+      <div class="otp-brand">
+        <img class="otp-brand-logo" src="/ds/brand/logo-blue.png" srcset="/ds/brand/logo-blue@2x.png 2x" alt="猛士" height="36">
+        <h1>猛士服务运营</h1>
+      </div>
+
+      <form class="otp-form" id="otp-login-form" autocomplete="on" novalidate>
+        <input type="hidden" id="otp-next" value="{{ next_url }}">
+
+        <div class="otp-notice" id="otp-notice" role="alert" aria-live="polite" hidden></div>
+
+        <div class="otp-field">
+          <label for="otp-phone">飞书绑定手机号</label>
+          <input
+            type="tel"
+            id="otp-phone"
+            name="phone"
+            class="otp-input"
+            inputmode="numeric"
+            maxlength="11"
+            autocomplete="tel-national"
+            placeholder="请输入 11 位手机号"
+            required
+          >
+        </div>
+
+        <div class="otp-field">
+          <label for="otp-code">飞书验证码</label>
+          <div class="otp-code-row">
+            <input
+              type="text"
+              id="otp-code"
+              name="code"
+              class="otp-input"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="one-time-code"
+              placeholder="6 位数字"
+              required
+            >
+            <button type="button" class="ant-btn otp-send-btn" id="otp-send-btn">获取验证码</button>
+          </div>
+        </div>
+
+        <button type="submit" class="ant-btn ant-btn-primary otp-submit-btn" id="otp-submit-btn">登录</button>
+        <p class="otp-hint">验证码将发送至您的企业飞书私聊消息</p>
+      </form>
+    </section>
+
+    <footer class="otp-footer">猛士科技 · 交付服务部 · 服务运营 · 刘明轩开发</footer>
+  </main>
+
+  <script>
+  (function () {
+    var form = document.getElementById('otp-login-form');
+    var phoneInp = document.getElementById('otp-phone');
+    var codeInp = document.getElementById('otp-code');
+    var nextInp = document.getElementById('otp-next');
+    var sendBtn = document.getElementById('otp-send-btn');
+    var submitBtn = document.getElementById('otp-submit-btn');
+    var noticeEl = document.getElementById('otp-notice');
+    var cooldownTimer = null;
+    var cooldownLeft = 0;
+    var sending = false;
+    var verifying = false;
+
+    function showNotice(kind, text) {
+      if (!noticeEl) return;
+      if (!text) {
+        noticeEl.hidden = true;
+        noticeEl.textContent = '';
+        noticeEl.className = 'otp-notice';
+        return;
+      }
+      noticeEl.textContent = text;
+      noticeEl.className = 'otp-notice ' + (kind === 'success' ? 'is-success' : 'is-error');
+      noticeEl.hidden = false;
+    }
+
+    function cleanDigits(val, maxLen) {
+      return String(val || '').replace(/\D+/g, '').slice(0, maxLen);
+    }
+
+    function startCooldown(seconds) {
+      if (cooldownTimer) clearInterval(cooldownTimer);
+      cooldownLeft = Math.max(1, parseInt(seconds, 10) || 60);
+      sendBtn.disabled = true;
+      sendBtn.textContent = cooldownLeft + 's 后重试';
+      cooldownTimer = setInterval(function () {
+        cooldownLeft -= 1;
+        if (cooldownLeft <= 0) {
+          clearInterval(cooldownTimer);
+          cooldownTimer = null;
+          sendBtn.disabled = false;
+          sendBtn.textContent = '获取验证码';
+        } else {
+          sendBtn.textContent = cooldownLeft + 's 后重试';
+        }
+      }, 1000);
+    }
+
+    if (phoneInp) {
+      phoneInp.addEventListener('input', function () {
+        var cleaned = cleanDigits(phoneInp.value, 11);
+        if (phoneInp.value !== cleaned) phoneInp.value = cleaned;
+      });
+    }
+    if (codeInp) {
+      codeInp.addEventListener('input', function () {
+        var cleaned = cleanDigits(codeInp.value, 6);
+        if (codeInp.value !== cleaned) codeInp.value = cleaned;
+      });
+    }
+
+    async function handleSend() {
+      if (sending || cooldownLeft > 0) return;
+      var phone = cleanDigits(phoneInp ? phoneInp.value : '', 11);
+      if (phoneInp) phoneInp.value = phone;
+      if (!/^1[3-9]\d{9}$/.test(phone)) {
+        showNotice('error', '请输入有效的 11 位中国大陆手机号');
+        if (phoneInp) phoneInp.focus();
+        return;
+      }
+      sending = true;
+      sendBtn.disabled = true;
+      sendBtn.textContent = '发送中…';
+      showNotice('', '');
+      try {
+        var resp = await fetch('/_auth/otp/send', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ phone: phone })
+        });
+        var data = {};
+        try { data = await resp.json(); } catch (_) {}
+        if (!resp.ok || !data.ok) {
+          showNotice('error', data.message || '验证码发送失败，请稍后重试');
+          if (data.retry_after && resp.status === 429 && data.error === 'cooldown') {
+            startCooldown(data.retry_after);
+          } else {
+            sendBtn.disabled = false;
+            sendBtn.textContent = '获取验证码';
+          }
+          return;
+        }
+        showNotice('success', '验证码已发送至您的飞书消息，5 分钟内有效');
+        startCooldown(data.cooldown || 60);
+        if (codeInp) codeInp.focus();
+      } catch (_) {
+        showNotice('error', '网络连接异常，请稍后重试');
+        sendBtn.disabled = false;
+        sendBtn.textContent = '获取验证码';
+      } finally {
+        sending = false;
+      }
+    }
+
+    if (sendBtn) sendBtn.addEventListener('click', handleSend);
+
+    if (form) {
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (verifying) return;
+        var phone = cleanDigits(phoneInp ? phoneInp.value : '', 11);
+        var code = cleanDigits(codeInp ? codeInp.value : '', 6);
+        if (phoneInp) phoneInp.value = phone;
+        if (codeInp) codeInp.value = code;
+        if (!/^1[3-9]\d{9}$/.test(phone)) {
+          showNotice('error', '请输入有效的 11 位中国大陆手机号');
+          if (phoneInp) phoneInp.focus();
+          return;
+        }
+        if (!/^\d{6}$/.test(code)) {
+          showNotice('error', '请输入 6 位数字验证码');
+          if (codeInp) codeInp.focus();
+          return;
+        }
+        verifying = true;
+        submitBtn.disabled = true;
+        submitBtn.textContent = '登录中…';
+        showNotice('', '');
+        try {
+          var resp = await fetch('/_auth/otp/verify', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({
+              phone: phone,
+              code: code,
+              next: nextInp ? nextInp.value : '/'
+            })
+          });
+          var data = {};
+          try { data = await resp.json(); } catch (_) {}
+          if (!resp.ok || !data.ok) {
+            showNotice('error', data.message || '登录验证失败，请核对验证码后重试');
+            submitBtn.disabled = false;
+            submitBtn.textContent = '登录';
+            if (codeInp) codeInp.select();
+            return;
+          }
+          window.location.assign(data.redirect || '/');
+        } catch (_) {
+          showNotice('error', '网络连接异常，请稍后重试');
+          submitBtn.disabled = false;
+          submitBtn.textContent = '登录';
+        } finally {
+          verifying = false;
+        }
+      });
+    }
+  })();
+  </script>
+</body>
+</html>
