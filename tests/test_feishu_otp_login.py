@@ -105,6 +105,28 @@ class _FakeCasdoor:
         u["password"] = password
         u["needUpdatePassword"] = bool(need_update_password)
 
+    def rename_user(self, old_name, new_name, *, phone=None, country_code="CN"):
+        from mhero_auth.casdoor_admin import CasdoorError
+        if old_name not in self.users:
+            raise CasdoorError("user not found")
+        if old_name == new_name:
+            if phone is not None:
+                self.update_user_contact(old_name, phone=phone, country_code=country_code)
+            return
+        if new_name in self.users:
+            raise CasdoorError("target user already exists")
+        u = self.users.pop(old_name)
+        u["name"] = new_name
+        if phone is not None:
+            u["phone"] = phone
+            u["countryCode"] = country_code
+        self.users[new_name] = u
+        old_uid = f"mhero/{old_name}"
+        new_uid = f"mhero/{new_name}"
+        for role in self.roles.values():
+            if old_uid in role["users"]:
+                role["users"] = list(dict.fromkeys(new_uid if x == old_uid else x for x in role["users"]))
+
 
 def _load_otp_hub(monkeypatch, tmp_path: Path):
     for key in list(os.environ):
@@ -268,22 +290,35 @@ def test_feishu_otp_full_login_auto_register_ticket_logout_and_ui_compliance(mon
     sso_hdr2 = next(h for h in r_sp_ok.headers.getlist("Set-Cookie") if h.startswith("mh_sso="))
     assert verify_sso_token(sso_sec, sso_hdr2.split("mh_sso=", 1)[1].split(";", 1)[0], now=clk())["npw"] is False
 
-    # 个人中心 /account：展示真实姓名、角色、范围、开放系统与「修改登录密码」卡片，零手机号；支持 AJAX 自助改密
+    # 个人中心 /account：展示真实姓名、登录手机号状态标签（已绑定）、角色、范围、开放系统与双栏卡片，零手机号、无原密码框；支持飞书 OTP 免原密码改密
     r_acc = c.get("/account", base_url=base_url)
     assert r_acc.status_code == 200
     acc_html = r_acc.get_data(as_text=True)
     assert "林新同事" in acc_html and "用户" in acc_html and "全国汇总只读" in acc_html
     assert "修改登录密码" in acc_html and 'id="pw-go"' in acc_html
-    assert "13900139008" not in acc_html
+    assert 'id="pw-old"' not in acc_html
+    assert 'id="acc-phone-status"' in acc_html and "已绑定" in acc_html
+    assert 'id="account-phone-form"' in acc_html and 'id="bind-phone"' in acc_html
+    assert "13900139008" not in acc_html and "139****9008" not in acc_html
     for idx, src in enumerate(re.findall(r"<script(?![^>]*src=)[^>]*>(.*?)</script>", acc_html, flags=re.S | re.I)):
         js_file = tmp_path / f"acc_pw_{idx}.js"
         js_file.write_text(src, encoding="utf-8")
         proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
         assert proc.returncode == 0, proc.stderr
 
+    # 刚用 login OTP 登录进来，立即发修改密码 OTP 不被登录 60s 冷却拦截
+    r_pw_otp = c.post(
+        "/account/password/otp/send",
+        json={},
+        headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        base_url=base_url,
+    )
+    assert r_pw_otp.status_code == 200 and r_pw_otp.get_json()["ok"] is True
+    pw_otp_code = sent_codes[-1][1]
+
     r_chg_ok = c.post(
         "/account/password",
-        json={"old": "InitStrong2026", "new": "ChangedPass2027", "new2": "ChangedPass2027"},
+        json={"code": pw_otp_code, "new": "ChangedPass2027", "new2": "ChangedPass2027"},
         headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
         base_url=base_url,
     )
@@ -533,3 +568,209 @@ def test_feishu_oauth_full_flow_candidate_match_auto_register_disabled_ua_antilo
         base_url=base_url,
     )
     assert r_ok_fs.status_code == 200 and r_ok_fs.get_json()["redirect"] == "/report/" and r_ok_fs.get_json()["need_password_setup"] is False
+
+
+def test_account_otp_password_change_and_phone_bind_full_migration_and_zero_phone_leak(monkeypatch, tmp_path: Path):
+    """Wave 15 任务 3 & 4 全链路 E2E：
+    1) 普通 user 角色调用全部 /account/*（/account/password/otp/send、/account/password、/account/phone/otp/send、/account/phone）均 200 放行；
+    2) 未绑手机号 fs_* 账号看到「待绑定」且禁发改密码，隐藏 fs_*；绑定后原位迁移 Casdoor/policy/overrides/hub_store、吊销旧号会话、续签新 Cookie；
+    3) 跨用途 OTP（login / bind / pwd）绝不互用；冲突手机号/冲突飞书 open_id 409 拦截；
+    4) /account 与 /admin/accounts 整页（含 HTML/JSON）0 明文或脱敏手机号泄露。
+    """
+    import hub_store
+    from mhero_auth.policy import find_account_by_feishu_open_id, save_account_binding
+    from mhero_auth.roles import load_overrides, write_override
+
+    module, pol_file, sso_sec = _load_otp_hub(monkeypatch, tmp_path)
+    ov_file = tmp_path / "ov.json"
+    rev_file = tmp_path / "rev.json"
+    hub_db_file = tmp_path / "hub.sqlite3"
+    module.app.config["HUB_DB"] = str(hub_db_file)
+    module._auth.cfg.overrides_file = str(ov_file)
+    module._auth.cfg.revoke_file = str(rev_file)
+
+    clk = _Clock()
+    module._auth.cfg.clock = clk
+    fake_cd = _FakeCasdoor()
+    old_uname = "fs_9988776655443322"
+    fake_cd.add_user(old_uname, "飞书用户", "InitPass1234", need_update_password=False, phone="")
+    fake_cd.set_membership("mhero-app-report", old_uname, True)
+    fake_cd.set_membership("mhero-app-hub", old_uname, True)
+    fake_cd.add_user("13800138090", "冲突同事", "OtherPass123", need_update_password=False, phone="13800138090")
+    fake_cd.set_membership("mhero-admin", "13800138090", True)
+
+    save_account_binding(
+        str(pol_file),
+        old_uname,
+        use_template_apps=False,
+        custom_apps=["report", "hub"],
+        readonly_apps=["report"],
+        feishu_open_id="ou_self_user_1",
+    )
+    save_account_binding(str(pol_file), "13800138090", feishu_open_id="ou_other_colleague")
+    write_override(str(ov_file), old_uname, "report", "readonly_admin")
+
+    # 预置 hub_store 业务关联数据（权限申请、公告已读、定向用户公告），验证换绑后原子迁移
+    conn = hub_store.connect(str(hub_db_file))
+    req_row = hub_store.create_access_request(
+        conn,
+        applicant_username=old_uname,
+        applicant_name="赵新同事",
+        applicant_role="user",
+        requested_apps=["nss"],
+        reason="工作需要",
+    )
+    ann_row = hub_store.save_announcement(
+        conn,
+        title="定向测试公告",
+        content_html="<p>测试</p>",
+        target_type="users",
+        target_values=[old_uname, "13800138090"],
+        author_name="管理员",
+        status="published",
+    )
+    hub_store.mark_announcement_read(conn, ann_row["id"], username=old_uname, display_name="赵新同事")
+    conn.close()
+
+    svc = AccountService(
+        fake_cd,
+        audit_path=str(tmp_path / "acct-audit.log"),
+        revoke_path=str(rev_file),
+        overrides_path=str(ov_file),
+        clock=clk,
+    )
+    store = OtpStore(sso_sec, str(tmp_path / "otp-acct.json"), clock=clk)
+    sent_events: list[tuple[str, str, str]] = []
+
+    def fake_sender(phone, code, ttl_min, *, scene="login"):
+        sent_events.append((phone, code, scene))
+        if phone == "13900139099":
+            return 200, {"ok": True, "open_id": "ou_other_colleague", "name": "冲突同事"}
+        return 200, {"ok": True, "open_id": "ou_self_user_1", "name": "赵新同事"}
+
+    module.app.config["ACCOUNT_SERVICE"] = svc
+    module.app.config["OTP_STORE"] = store
+    module.app.config["OTP_SENDER"] = fake_sender
+
+    base_url = "https://sso-after-sales.m-hero.com"
+    ajax_hdrs = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json", "Origin": base_url}
+
+    # 以普通 user 角色（fs_* 未绑定手机号）登录
+    c = module.app.test_client()
+    user_sso = module._build_sso_session_payload(
+        {"name": old_uname, "display": "飞书用户", "level": "user", "apps": ["report", "hub"]},
+        need_password_setup=False,
+    )
+    from mhero_auth.core import sign_sso_token
+    c.set_cookie("mh_sso", sign_sso_token(sso_sec, user_sso), domain="sso-after-sales.m-hero.com")
+    c.set_cookie("mh_hub", module._auth._sign({**user_sso, "app": "hub"}), domain="sso-after-sales.m-hero.com")
+
+    # 1) GET /account：显示「待绑定」、隐藏 fs_* 内部账号、无原密码框、改密发码按钮禁用
+    r_p1 = c.get("/account", base_url=base_url)
+    assert r_p1.status_code == 200
+    html1 = r_p1.get_data(as_text=True)
+    assert "待绑定" in html1 and old_uname not in html1 and 'id="pw-old"' not in html1
+    assert 'id="pw-otp-send" type="button" disabled' in html1
+    body1 = html1.split("<body", 1)[1]
+    assert "ant-page-header-sub" not in body1 and "▼" not in body1 and "▾" not in body1
+
+    # 未绑手机号直接发改密验证码 -> 400
+    r_pw_unb = c.post("/account/password/otp/send", json={}, headers=ajax_hdrs, base_url=base_url)
+    assert r_pw_unb.status_code == 400 and "尚未绑定手机号" in r_pw_unb.get_json()["error"]
+
+    # 2) 冲突手机号 (13800138090) & 冲突飞书 open_id (13900139099 -> ou_other_colleague) 均 409 拦截
+    r_c1 = c.post("/account/phone/otp/send", json={"phone": "13800138090"}, headers=ajax_hdrs, base_url=base_url)
+    assert r_c1.status_code == 409
+    r_c2 = c.post("/account/phone/otp/send", json={"phone": "13900139099"}, headers=ajax_hdrs, base_url=base_url)
+    assert r_c2.status_code == 409
+
+    # 3) 正常获取绑定验证码（scene=bind_phone）
+    new_phone = "13900139123"
+    r_bs = c.post("/account/phone/otp/send", json={"phone": new_phone}, headers=ajax_hdrs, base_url=base_url)
+    assert r_bs.status_code == 200 and r_bs.get_json()["ok"] is True
+    assert sent_events[-1][0] == new_phone and sent_events[-1][2] == "bind_phone"
+    bind_code = sent_events[-1][1]
+
+    # 跨用途防重放：把 bind 验证码拿到 /account/password 提交被拒 400
+    r_cross = c.post(
+        "/account/password",
+        json={"code": bind_code, "new": "CrossPass2027", "new2": "CrossPass2027"},
+        headers=ajax_hdrs,
+        base_url=base_url,
+    )
+    assert r_cross.status_code == 400
+
+    # 4) 提交换绑 /account/phone -> 200 + 续签新 Cookie + 迁移全量关联数据 + 吊销旧账号会话
+    r_bind = c.post(
+        "/account/phone",
+        json={"phone": new_phone, "code": bind_code},
+        headers=ajax_hdrs,
+        base_url=base_url,
+    )
+    assert r_bind.status_code == 200
+    b_json = r_bind.get_json()
+    assert b_json["ok"] is True and b_json["has_bound_phone"] is True and b_json["display"] == "赵新同事"
+    assert new_phone not in json.dumps(b_json, ensure_ascii=False)
+
+    # 核验新 Cookie 指向新手机号账号
+    set_cookies = r_bind.headers.getlist("Set-Cookie")
+    sso_hdr = next(h for h in set_cookies if h.startswith("mh_sso="))
+    parsed_new_sso = verify_sso_token(sso_sec, sso_hdr.split("mh_sso=", 1)[1].split(";", 1)[0], now=clk())
+    assert parsed_new_sso["name"] == new_phone and parsed_new_sso["dn"] == "赵新同事"
+
+    # 核验旧号已写入 revoke 文件，Casdoor / policy / overrides / hub_store 全部迁至新号
+    assert old_uname in json.loads(rev_file.read_text(encoding="utf-8"))
+    assert fake_cd.get_user(new_phone) is not None and fake_cd.get_user(old_uname) is None
+    assert load_overrides(str(ov_file)).get(new_phone) == {"report": "readonly_admin"}
+    assert get_account_binding(new_phone, str(pol_file))["readonly_apps"] == ["report"]
+    assert find_account_by_feishu_open_id("ou_self_user_1", str(pol_file)) == new_phone
+
+    conn2 = hub_store.connect(str(hub_db_file))
+    assert hub_store.get_access_request(conn2, req_row["id"])["applicant_username"] == new_phone
+    assert new_phone in hub_store.get_announcement(conn2, ann_row["id"])["target_values"]
+    assert old_uname not in hub_store.get_announcement(conn2, ann_row["id"])["target_values"]
+    assert [r["username"] for r in hub_store.list_announcement_reads(conn2, ann_row["id"])] == [new_phone]
+    conn2.close()
+
+    # 5) 换绑后无需重新登录：GET /account 显示「已绑定」+「赵新同事」且 0 手机号；立即 OTP 改密（scene=change_password）成功
+    r_p2 = c.get("/account", base_url=base_url)
+    assert r_p2.status_code == 200
+    html2 = r_p2.get_data(as_text=True)
+    assert "已绑定" in html2 and "赵新同事" in html2
+    assert new_phone not in html2 and "139****9123" not in html2
+
+    r_ps = c.post("/account/password/otp/send", json={}, headers=ajax_hdrs, base_url=base_url)
+    assert r_ps.status_code == 200 and sent_events[-1][2] == "change_password"
+    pwd_code = sent_events[-1][1]
+
+    # 登录用途不能重放改密验证码
+    r_login_replay = c.post("/_auth/otp/verify", json={"phone": new_phone, "code": pwd_code}, base_url=base_url)
+    assert r_login_replay.status_code == 400
+
+    # 正确提交 OTP 改密 -> 200 + 密码更新
+    r_pw_ok = c.post(
+        "/account/password",
+        json={"code": pwd_code, "new": "BrandNewPass2027", "new2": "BrandNewPass2027"},
+        headers=ajax_hdrs,
+        base_url=base_url,
+    )
+    assert r_pw_ok.status_code == 200 and r_pw_ok.get_json()["ok"] is True
+    assert fake_cd.check_password(new_phone, "BrandNewPass2027") is True
+
+    # 6) 管理员查看 /admin/accounts：确认 snapshot()["phone"] 绝不泄露到页面可见文本或 boot_json
+    c_adm = module.app.test_client()
+    adm_sso = module._build_sso_session_payload(
+        {"name": "13800138090", "display": "冲突同事", "level": "admin", "apps": ["hub"]},
+        need_password_setup=False,
+    )
+    c_adm.set_cookie("mh_sso", sign_sso_token(sso_sec, adm_sso), domain="sso-after-sales.m-hero.com")
+    c_adm.set_cookie("mh_hub", module._auth._sign({**adm_sso, "app": "hub"}), domain="sso-after-sales.m-hero.com")
+    r_adm = c_adm.get("/admin/accounts", base_url=base_url)
+    assert r_adm.status_code == 200
+    adm_html = r_adm.get_data(as_text=True)
+    assert '"phone":' not in adm_html
+    vis_adm = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", "", adm_html, flags=re.S | re.I)
+    vis_adm = re.sub(r"<[^>]+>", " ", vis_adm)
+    assert new_phone not in vis_adm and "13800138090" not in vis_adm
+    assert "139****9123" not in vis_adm and "138****8090" not in vis_adm
+    assert "绑定/更换手机号" in vis_adm and "验证码修改密码" in vis_adm

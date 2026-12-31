@@ -70,7 +70,7 @@ _auth = _mhero_auth_init(
     public_get_paths=["/healthz", "/ds/brand/*", "/favicon.ico"],
     admin_paths=["/admin/*"],
     account_paths=["/admin/accounts*", "/admin/access-requests*", "/admin/announcements*"],
-    any_role_paths=["/account/password", "/access-requests/*", "/announcements/*/read"],
+    any_role_paths=["/account/*", "/access-requests/*", "/announcements/*/read"],
     user_get_paths=["/*"],
     custom_auth_routes={"/login", "/otp/send", "/otp/verify", "/feishu/login", "/feishu/callback", "/password/login", "/set-password", "/logout"},
     userbar=True,
@@ -824,6 +824,8 @@ _AUDIT_ACTION_LABELS = {
     "disable": "停用账号",
     "enable": "启用账号",
     "self_password": "修改密码",
+    "self_password_otp": "验证码修改密码",
+    "self_bind_phone": "绑定/更换手机号",
     "password_setup": "首次设置登录密码",
     "update_template": "更新角色权限模板",
     "update_binding": "更新账号权限与范围",
@@ -1013,8 +1015,9 @@ def _acct_render(msg="", err="", status=200, **extra):
                         level, effective_regions, store_codes, store_names
                     )
                     app_roles = dict(row.get("app_roles") or {})
+                    row_safe = {k: v for k, v in row.items() if k != "phone"}
                     enriched = {
-                        **row,
+                        **row_safe,
                         "is_phone": is_ph,
                         "display_label": clean_disp,
                         "level_label": ROLE_LABEL.get(level, level),
@@ -1613,6 +1616,14 @@ def _account_render(msg="", err="", status=200):
     from mhero_auth.policy import TEMPLATE_APP_IDS
     s = _self_session()
     is_ph = _is_phone_str(s.name)
+    is_internal = is_ph or str(s.name or "").startswith("fs_")
+    has_bound_phone = is_ph
+    svc = get_account_service()
+    if svc is not None and hasattr(svc, "get_account_phone"):
+        try:
+            has_bound_phone = bool(svc.get_account_phone(s.name))
+        except Exception:
+            has_bound_phone = is_ph
     display_name = _safe_display_name(s.name, s.display, fallback="用户")
     scope_lbl, scope_tone, _ = _compute_account_scope(
         s.role,
@@ -1621,12 +1632,16 @@ def _account_render(msg="", err="", status=200):
         tuple(getattr(s, "store_names", ()) or ()),
     )
     eff_ids = list(TEMPLATE_APP_IDS) if s.ga else [a for a in (getattr(s, "apps", ()) or ()) if a in TEMPLATE_APP_IDS]
+    # 严禁向模板透传任何手机号数字或内部 fs_* 账号名
+    visible_name = "" if is_internal else s.name
     resp = Response(
         render_template(
             "account.html",
             display=display_name,
-            name=s.name,
-            is_phone_account=is_ph,
+            name=visible_name,
+            is_phone_account=is_internal,
+            is_internal_account=is_internal,
+            has_bound_phone=has_bound_phone,
             role=s.role,
             role_label=_hub_role_label(s.role),
             scope_label=scope_lbl,
@@ -1714,16 +1729,27 @@ def _resolve_post_login_redirect(raw_next: str, sso_payload: dict) -> str:
     return "/"
 
 
-def _send_otp_via_heroclaw(phone: str, code: str, ttl_minutes: int = 5) -> tuple[int, dict]:
+def _send_otp_via_heroclaw(phone: str, code: str, ttl_minutes: int = 5, *, scene: str = "login") -> tuple[int, dict]:
     custom_sender = app.config.get("OTP_SENDER")
     if custom_sender is not None:
+        import inspect
+        try:
+            sig = inspect.signature(custom_sender)
+            accepts_scene = (
+                "scene" in sig.parameters
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            )
+        except (TypeError, ValueError):
+            accepts_scene = False
+        if accepts_scene:
+            return custom_sender(phone, code, ttl_minutes, scene=scene)
         return custom_sender(phone, code, ttl_minutes)
     hc_url = (os.getenv("MHERO_HEROCLAW_URL") or "http://127.0.0.1:9017").strip().rstrip("/")
     hc_tok = (os.getenv("MHERO_HEROCLAW_TOKEN") or "").strip()
     headers = {"Content-Type": "application/json; charset=utf-8"}
     if hc_tok:
         headers["Authorization"] = f"Bearer {hc_tok}"
-    body = json.dumps({"phone": phone, "code": code, "ttl_minutes": ttl_minutes}).encode("utf-8")
+    body = json.dumps({"phone": phone, "code": code, "ttl_minutes": ttl_minutes, "scene": scene}).encode("utf-8")
     req = urllib.request.Request(f"{hc_url}/api/v1/auth/send-otp", data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15.0) as resp:
@@ -2461,76 +2487,297 @@ def _verify_password(name: str, pw: str) -> bool:
         return False
 
 
+@app.post("/account/password/otp/send")
+def account_password_otp_send():
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.otp import OtpError, generate_otp_code
+
+    s = _self_session()
+    if not s:
+        return jsonify({"ok": False, "error": "请先登录"}), 401
+    svc = get_account_service()
+    if svc is None:
+        return jsonify({"ok": False, "error": "账号服务未配置，请联系管理员"}), 503
+    try:
+        bound_phone = svc.get_account_phone(s.name)
+    except AccountError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), exc.status
+    except CasdoorError:
+        return jsonify({"ok": False, "error": "账号服务暂时不可用，请稍后重试"}), 502
+    if not bound_phone:
+        return jsonify({"ok": False, "error": "当前账号尚未绑定手机号，请先完成手机号绑定后再修改密码"}), 400
+
+    store = _get_otp_store()
+    ip = _client_ip()
+    purpose = f"pwd:{s.name.lower()}"
+    try:
+        store.check_can_send(bound_phone, client_ip=ip, purpose=purpose)
+    except OtpError as exc:
+        return jsonify({"ok": False, "error": exc.message, "code": exc.code, "retry_after": exc.retry_after}), exc.status
+
+    code = generate_otp_code()
+    ttl_min = max(1, int(store.ttl_seconds // 60))
+    status, res_body = _send_otp_via_heroclaw(bound_phone, code, ttl_minutes=ttl_min, scene="change_password")
+    if status != 200 or not res_body.get("ok"):
+        err_msg = str(res_body.get("message") or "验证码发送失败，请稍后重试")
+        return jsonify({"ok": False, "error": err_msg}), (status if 400 <= status < 600 else 502)
+
+    store.record_challenge(
+        bound_phone,
+        code,
+        client_ip=ip,
+        feishu_name=str(res_body.get("name") or ""),
+        open_id=str(res_body.get("open_id") or ""),
+        purpose=purpose,
+    )
+    resp = jsonify({
+        "ok": True,
+        "cooldown": store.cooldown_seconds,
+        "ttl_seconds": store.ttl_seconds,
+        "message": "修改密码验证码已发送至您的飞书私聊",
+    })
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200
+
+
 @app.post("/account/password")
 def account_password():
+    from mhero_auth.accounts import AccountError, check_password
+    from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.otp import OtpError
+
     s = _self_session()
     if not s:
         if _wants_json():
             return jsonify({"ok": False, "error": "请先登录"}), 401
         return Response("403 请先登录", 403, mimetype="text/plain; charset=utf-8")
+
     data_in = request.get_json(silent=True) if request.is_json else None
     if isinstance(data_in, dict):
-        old = str(data_in.get("old") or data_in.get("old_password") or "")
+        code = str(data_in.get("code") or data_in.get("otp_code") or "").strip()
         new = str(data_in.get("new") or data_in.get("new_password") or "")
         new2 = str(data_in.get("new2") or data_in.get("confirm_password") or "")
     else:
-        old = request.form.get("old", "")
+        code = request.form.get("code", "").strip()
         new = request.form.get("new", "")
         new2 = request.form.get("new2", "")
+
+    def _fail(msg: str, status: int = 400):
+        if _wants_json():
+            return jsonify({"ok": False, "error": msg}), status
+        return _account_render(err=msg, status=status)
+
+    if not code:
+        return _fail("请输入 6 位飞书验证码", 400)
     if new != new2:
-        if _wants_json():
-            return jsonify({"ok": False, "error": "两次输入的新密码不一致"}), 400
-        return _account_render(err="两次输入的新密码不一致", status=400)
-    if new == old:
-        if _wants_json():
-            return jsonify({"ok": False, "error": "新密码不能与当前密码相同"}), 400
-        return _account_render(err="新密码不能与当前密码相同", status=400)
-    from mhero_auth.accounts import AccountError, check_password
-    try:
-        check_password(s.name, new)
-    except AccountError as exc:
-        if _wants_json():
-            return jsonify({"ok": False, "error": str(exc)}), 400
-        return _account_render(err=str(exc), status=400)
+        return _fail("两次输入的新密码不一致", 400)
     svc = get_account_service()
     if svc is None:
-        err_msg = "账号服务未配置，暂时无法修改密码，请联系管理员"
+        return _fail("账号服务未配置，暂时无法修改密码，请联系管理员", 503)
+
+    try:
+        bound_phone = svc.get_account_phone(s.name)
+    except AccountError as exc:
+        return _fail(str(exc), exc.status)
+    except CasdoorError:
+        return _fail("账号服务暂时不可用，请稍后重试", 502)
+    if not bound_phone:
+        return _fail("当前账号尚未绑定手机号，请先完成手机号绑定后再修改密码", 400)
+
+    try:
+        check_password(s.name, new)
+        if bound_phone.lower() != s.name.lower():
+            check_password(bound_phone, new)
+    except AccountError as exc:
+        return _fail(str(exc), 400)
+
+    store = _get_otp_store()
+    purpose = f"pwd:{s.name.lower()}"
+    try:
+        store.verify_challenge(bound_phone, code, purpose=purpose)
+    except OtpError as exc:
         if _wants_json():
-            return jsonify({"ok": False, "error": err_msg}), 503
-        return _account_render(err=err_msg, status=503)
+            body = {"ok": False, "error": exc.message, "code": exc.code}
+            if exc.remaining_attempts is not None:
+                body["remaining_attempts"] = exc.remaining_attempts
+            return jsonify(body), exc.status
+        return _account_render(err=exc.message, status=exc.status)
 
-    if hasattr(svc, "change_own_password") and hasattr(svc.c, "check_password"):
-        try:
-            svc.change_own_password(s.name, old, new, actor_display=_hub_user_display(s))
-        except AccountError as exc:
-            if _wants_json():
-                return jsonify({"ok": False, "error": str(exc)}), exc.status
-            return _account_render(err=str(exc), status=exc.status)
-        except Exception as exc:
-            err_msg = "修改失败：" + str(exc)[:120]
-            if _wants_json():
-                return jsonify({"ok": False, "error": err_msg}), 502
-            return _account_render(err=err_msg, status=502)
-    else:
-        if not _verify_password(s.name, old):
-            svc.audit(_hub_user_display(s), "self_password", _hub_user_display(s), "FAILED: wrong current password", ok=False)
-            if _wants_json():
-                return jsonify({"ok": False, "error": "当前密码不正确"}), 400
-            return _account_render(err="当前密码不正确", status=400)
-        try:
-            svc.c.set_password(s.name, new, need_update_password=False)
-        except Exception as exc:
-            svc.audit(_hub_user_display(s), "self_password", _hub_user_display(s), f"FAILED: {exc}", ok=False)
-            err_msg = "修改失败：" + str(exc)[:120]
-            if _wants_json():
-                return jsonify({"ok": False, "error": err_msg}), 502
-            return _account_render(err=err_msg, status=502)
-        svc.audit(_hub_user_display(s), "self_password", _hub_user_display(s), "")
+    try:
+        svc.change_own_password_by_otp(s.name, new, actor_display=_hub_user_display(s))
+    except AccountError as exc:
+        return _fail(str(exc), exc.status)
+    except CasdoorError:
+        return _fail("密码修改失败，请稍后重试", 502)
+    except Exception:
+        return _fail("密码修改失败，请稍后重试", 502)
 
+    store.clear_password_failures(s.name)
+    if bound_phone.lower() != s.name.lower():
+        store.clear_password_failures(bound_phone)
+
+    now = _auth.cfg.clock()
+    life = int(_auth.cfg.session_hours * 3600)
+    sso_payload = {
+        "sub": s.sub or s.name,
+        "name": s.name,
+        "dn": s.display or s.name,
+        "em": s.email or "",
+        "role": s.global_role or s.role,
+        "ga": bool(s.ga),
+        "gr": bool(s.gr),
+        "ap": list(s.apps or ()),
+        "iat": now,
+        "exp": now + life,
+        "rv": 0.0,
+        "npw": False,
+    }
     ok_msg = "密码已修改，下次登录请使用新密码"
     if _wants_json():
-        return jsonify({"ok": True, "message": ok_msg})
-    return redirect("/account?msg=" + urllib.parse.quote(ok_msg))
+        resp = jsonify({"ok": True, "message": ok_msg})
+    else:
+        resp = redirect("/account?msg=" + urllib.parse.quote(ok_msg))
+    resp.headers["Cache-Control"] = "no-store"
+    _attach_sso_cookies(resp, sso_payload)
+    return resp
+
+
+@app.post("/account/phone/otp/send")
+def account_phone_otp_send():
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.otp import OtpError, generate_otp_code
+
+    s = _self_session()
+    if not s:
+        return jsonify({"ok": False, "error": "请先登录"}), 401
+    svc = get_account_service()
+    if svc is None:
+        return jsonify({"ok": False, "error": "账号服务未配置，请联系管理员"}), 503
+
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    phone = str(payload.get("phone") or "").strip()
+    pol_path = _active_policy_path()
+    try:
+        clean_phone = svc.check_can_bind_phone(s.name, phone, policy_file=pol_path)
+    except AccountError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), exc.status
+    except CasdoorError:
+        return jsonify({"ok": False, "error": "账号服务暂时不可用，请稍后重试"}), 502
+
+    store = _get_otp_store()
+    ip = _client_ip()
+    purpose = f"bind:{s.name.lower()}"
+    try:
+        store.check_can_send(clean_phone, client_ip=ip, purpose=purpose)
+    except OtpError as exc:
+        return jsonify({"ok": False, "error": exc.message, "code": exc.code, "retry_after": exc.retry_after}), exc.status
+
+    code = generate_otp_code()
+    ttl_min = max(1, int(store.ttl_seconds // 60))
+    status, res_body = _send_otp_via_heroclaw(clean_phone, code, ttl_minutes=ttl_min, scene="bind_phone")
+    if status != 200 or not res_body.get("ok"):
+        err_msg = str(res_body.get("message") or "验证码发送失败，请稍后重试")
+        return jsonify({"ok": False, "error": err_msg}), (status if 400 <= status < 600 else 502)
+
+    verified_oid = str(res_body.get("open_id") or "").strip()
+    if verified_oid:
+        try:
+            svc.check_can_bind_phone(s.name, clean_phone, policy_file=pol_path, verified_open_id=verified_oid)
+        except AccountError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), exc.status
+
+    store.record_challenge(
+        clean_phone,
+        code,
+        client_ip=ip,
+        feishu_name=str(res_body.get("name") or ""),
+        open_id=verified_oid,
+        purpose=purpose,
+    )
+    resp = jsonify({
+        "ok": True,
+        "cooldown": store.cooldown_seconds,
+        "ttl_seconds": store.ttl_seconds,
+        "message": "验证码已发送至该手机号对应的飞书私聊",
+    })
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200
+
+
+@app.post("/account/phone")
+def account_phone_bind():
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.otp import OtpError
+
+    s = _self_session()
+    if not s:
+        return jsonify({"ok": False, "error": "请先登录"}), 401
+    svc = get_account_service()
+    if svc is None:
+        return jsonify({"ok": False, "error": "账号服务未配置，请联系管理员"}), 503
+
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    phone = str(payload.get("phone") or "").strip()
+    code = str(payload.get("code") or payload.get("otp_code") or "").strip()
+    if not code:
+        return jsonify({"ok": False, "error": "请输入 6 位飞书验证码"}), 400
+
+    pol_path = _active_policy_path()
+    try:
+        clean_phone = svc.check_can_bind_phone(s.name, phone, policy_file=pol_path)
+    except AccountError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), exc.status
+    except CasdoorError:
+        return jsonify({"ok": False, "error": "账号服务暂时不可用，请稍后重试"}), 502
+
+    store = _get_otp_store()
+    purpose = f"bind:{s.name.lower()}"
+    try:
+        verified = store.verify_challenge(clean_phone, code, purpose=purpose)
+    except OtpError as exc:
+        body = {"ok": False, "error": exc.message, "code": exc.code}
+        if exc.remaining_attempts is not None:
+            body["remaining_attempts"] = exc.remaining_attempts
+        return jsonify(body), exc.status
+
+    try:
+        updated = svc.change_own_phone(
+            s.name,
+            clean_phone,
+            verified_open_id=str(verified.get("open_id") or ""),
+            feishu_name=str(verified.get("feishu_name") or ""),
+            actor_display=_hub_user_display(s),
+            policy_file=pol_path,
+        )
+    except AccountError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), exc.status
+    except CasdoorError:
+        return jsonify({"ok": False, "error": "更换手机号失败，请稍后重试"}), 502
+
+    try:
+        hub_store.migrate_account_username(_hub_db(), updated["old_name"], updated["name"])
+    except Exception:
+        app.logger.exception("hub_store migrate_account_username failed")
+
+    store.clear_password_failures(updated["old_name"])
+    store.clear_password_failures(updated["name"])
+
+    sso_payload = _build_sso_session_payload(
+        updated,
+        need_password_setup=bool(updated.get("need_password_setup")),
+    )
+    resp = jsonify({
+        "ok": True,
+        "has_bound_phone": True,
+        "display": _safe_display_name(updated["name"], updated.get("display", ""), fallback="用户"),
+        "message": "登录手机号已绑定更新，后续请使用新手机号登录",
+    })
+    resp.headers["Cache-Control"] = "no-store"
+    _attach_sso_cookies(resp, sso_payload)
+    return resp, 200
 
 
 # ---------------------------------------------------------------- 权限申请与超管审批（仅限只读权限；绝不挂 /api/*）
@@ -2980,7 +3227,7 @@ def _active_accounts_directory() -> tuple[list[dict], dict[str, str]]:
                 "display": disp,
                 "role": level,
                 "role_label": _role_label(level),
-                "phone": uname if _is_phone_str(uname) else "",
+                "phone": _normalize_cn_mobile(row.get("phone")) or (uname if _is_phone_str(uname) else ""),
             })
     except Exception:
         pass

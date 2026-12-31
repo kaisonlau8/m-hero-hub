@@ -4,6 +4,52 @@
 {% block page_id %}account{% endblock %}
 {% block spin_tip %}正在加载账号设置…{% endblock %}
 {% block body %}
+<style>
+  .acc-shell {
+    max-width: 1040px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .acc-action-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 899px) {
+    .acc-action-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .acc-otp-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .acc-otp-row .ant-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .acc-otp-row .ant-btn {
+    flex: none;
+    white-space: nowrap;
+  }
+  .acc-unbind-tip {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--color-notification-warning-background, #fffbeb);
+    border: 1px solid var(--ant-warning-border, #fde68a);
+    color: var(--color-text-primary);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .acc-unbind-tip[hidden] {
+    display: none !important;
+  }
+</style>
+
 <header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页">
   <div class="ant-page-header-heading">
     <h1>账号设置</h1>
@@ -13,45 +59,112 @@
 {% if msg %}<div class="ant-alert ant-alert-success ant-alert-toast-auto ant-mb-4" id="flash-ok"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
 {% if err %}<div class="ant-alert ant-alert-error ant-alert-toast-auto ant-mb-4" id="flash-err"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ err }}</div></div>{% endif %}
 
-<div class="ant-card" style="max-width:600px">
-  <div class="ant-card-head"><h2 class="ant-card-head-title">基本信息</h2></div>
-  <div class="ant-card-body">
-    <div class="ant-descriptions" style="grid-template-columns:none">
-      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">姓名</span><span class="ant-descriptions-item-content" id="acc-display">{{ display }}</span></div>
-      {% if not is_phone_account %}
-      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">账号</span><span class="ant-descriptions-item-content" id="acc-name">{{ name }}</span></div>
-      {% endif %}
-      {% if role_label %}
-      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">用户群体</span><span class="ant-descriptions-item-content"><span class="ant-tag {{ 'ant-tag-processing' if role == 'admin' else '' }}">{{ role_label }}</span></span></div>
-      {% endif %}
-      {% if scope_label %}
-      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">数据与写入范围</span><span class="ant-descriptions-item-content"><span class="ant-tag {{ 'ant-tag-' ~ scope_tone if scope_tone and scope_tone != 'default' else '' }}">{{ scope_label }}</span></span></div>
-      {% endif %}
-      {% if effective_app_labels %}
-      <div class="ant-descriptions-item">
-        <span class="ant-descriptions-item-label">已开放系统</span>
-        <span class="ant-descriptions-item-content" style="display:flex;flex-wrap:wrap;gap:6px">
-          {% for lbl in effective_app_labels %}<span class="ant-tag">{{ lbl }}</span>{% endfor %}
-        </span>
+<div class="acc-shell">
+  <div class="ant-card">
+    <div class="ant-card-head"><h2 class="ant-card-head-title">基本信息</h2></div>
+    <div class="ant-card-body">
+      <div class="ant-descriptions" style="grid-template-columns:none">
+        <div class="ant-descriptions-item">
+          <span class="ant-descriptions-item-label">姓名</span>
+          <span class="ant-descriptions-item-content" id="acc-display">{{ display }}</span>
+        </div>
+        <div class="ant-descriptions-item">
+          <span class="ant-descriptions-item-label">登录手机号</span>
+          <span class="ant-descriptions-item-content">
+            <span id="acc-phone-status" class="ant-tag {{ 'ant-tag-success' if has_bound_phone else 'ant-tag-warning' }}">{{ '已绑定' if has_bound_phone else '待绑定' }}</span>
+          </span>
+        </div>
+        {% if not is_internal_account and name %}
+        <div class="ant-descriptions-item" id="acc-name-row">
+          <span class="ant-descriptions-item-label">账号</span>
+          <span class="ant-descriptions-item-content" id="acc-name">{{ name }}</span>
+        </div>
+        {% endif %}
+        {% if role_label %}
+        <div class="ant-descriptions-item">
+          <span class="ant-descriptions-item-label">用户群体</span>
+          <span class="ant-descriptions-item-content"><span class="ant-tag {{ 'ant-tag-processing' if role == 'admin' else '' }}">{{ role_label }}</span></span>
+        </div>
+        {% endif %}
+        {% if scope_label %}
+        <div class="ant-descriptions-item">
+          <span class="ant-descriptions-item-label">数据与写入范围</span>
+          <span class="ant-descriptions-item-content"><span class="ant-tag {{ 'ant-tag-' ~ scope_tone if scope_tone and scope_tone != 'default' else '' }}">{{ scope_label }}</span></span>
+        </div>
+        {% endif %}
+        {% if effective_app_labels %}
+        <div class="ant-descriptions-item">
+          <span class="ant-descriptions-item-label">已开放系统</span>
+          <span class="ant-descriptions-item-content" style="display:flex;flex-wrap:wrap;gap:6px">
+            {% for lbl in effective_app_labels %}<span class="ant-tag">{{ lbl }}</span>{% endfor %}
+          </span>
+        </div>
+        {% endif %}
       </div>
-      {% endif %}
     </div>
   </div>
-</div>
 
-<div class="ant-card" style="max-width:600px;margin-top:20px">
-  <div class="ant-card-head"><h2 class="ant-card-head-title">修改登录密码</h2></div>
-  <div class="ant-card-body">
-  <form id="account-pw-form" method="post" action="/account/password" autocomplete="off" data-feedback-off>
-    <div class="ant-form-item"><label class="ant-form-item-label" for="pw-old">当前密码</label>
-      <div class="ant-form-item-control"><input class="ant-input" type="password" id="pw-old" name="old" required autocomplete="current-password"></div></div>
-    <div class="ant-form-item"><label class="ant-form-item-label" for="pw-new">新密码</label>
-      <div class="ant-form-item-control"><input class="ant-input" type="password" id="pw-new" name="new" required autocomplete="new-password"></div></div>
-    <div class="ant-form-item"><label class="ant-form-item-label" for="pw-new2">确认新密码</label>
-      <div class="ant-form-item-control"><input class="ant-input" type="password" id="pw-new2" name="new2" required autocomplete="new-password">
-        <div class="ant-form-item-hint">新密码至少 10 位，需同时包含大写字母、小写字母和数字，且不能包含账号。</div></div></div>
-    <button class="ant-btn ant-btn-primary" id="pw-go" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>修改密码</button>
-  </form>
+  <div class="acc-action-grid">
+    <div class="ant-card">
+      <div class="ant-card-head"><h2 class="ant-card-head-title">修改登录密码</h2></div>
+      <div class="ant-card-body">
+        <div class="acc-unbind-tip" id="pw-unbind-hint" {% if has_bound_phone %}hidden{% endif %}>
+          当前账号尚未绑定手机号，请先在右侧完成手机号绑定，再通过飞书验证码修改登录密码。
+        </div>
+        <form id="account-pw-form" method="post" action="/account/password" autocomplete="off" data-feedback-off novalidate>
+          <div class="ant-form-item">
+            <label class="ant-form-item-label" for="pw-otp">飞书验证码</label>
+            <div class="ant-form-item-control">
+              <div class="acc-otp-row">
+                <input class="ant-input" type="text" id="pw-otp" name="code" inputmode="numeric" maxlength="6" placeholder="请输入 6 位飞书验证码" required autocomplete="one-time-code">
+                <button class="ant-btn" id="pw-otp-send" type="button" {% if not has_bound_phone %}disabled{% endif %}>获取飞书验证码</button>
+              </div>
+              <div class="ant-form-item-hint">无需输入原密码，验证码将发送至当前账号绑定的飞书私聊。</div>
+            </div>
+          </div>
+          <div class="ant-form-item">
+            <label class="ant-form-item-label" for="pw-new">新密码</label>
+            <div class="ant-form-item-control">
+              <input class="ant-input" type="password" id="pw-new" name="new" required autocomplete="new-password">
+            </div>
+          </div>
+          <div class="ant-form-item">
+            <label class="ant-form-item-label" for="pw-new2">确认新密码</label>
+            <div class="ant-form-item-control">
+              <input class="ant-input" type="password" id="pw-new2" name="new2" required autocomplete="new-password">
+              <div class="ant-form-item-hint">新密码至少 10 位，需同时包含大写字母、小写字母和数字，且不能包含账号。</div>
+            </div>
+          </div>
+          <button class="ant-btn ant-btn-primary" id="pw-go" type="submit" {% if not has_bound_phone %}disabled{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>修改密码</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="ant-card">
+      <div class="ant-card-head"><h2 class="ant-card-head-title">绑定 / 更换手机号（登录账号）</h2></div>
+      <div class="ant-card-body">
+        <form id="account-phone-form" method="post" action="/account/phone" autocomplete="off" data-feedback-off novalidate>
+          <div class="ant-form-item">
+            <label class="ant-form-item-label" for="bind-phone">新手机号</label>
+            <div class="ant-form-item-control">
+              <input class="ant-input" type="tel" id="bind-phone" name="phone" inputmode="numeric" maxlength="11" placeholder="请输入飞书绑定的 11 位手机号" required autocomplete="off">
+              <div class="ant-form-item-hint">绑定或更换后将同步作为登录账号，原有角色权限与数据范围自动保留。</div>
+            </div>
+          </div>
+          <div class="ant-form-item">
+            <label class="ant-form-item-label" for="bind-otp">飞书验证码</label>
+            <div class="ant-form-item-control">
+              <div class="acc-otp-row">
+                <input class="ant-input" type="text" id="bind-otp" name="code" inputmode="numeric" maxlength="6" placeholder="请输入 6 位飞书验证码" required autocomplete="one-time-code">
+                <button class="ant-btn" id="bind-otp-send" type="button">获取飞书验证码</button>
+              </div>
+              <div class="ant-form-item-hint">验证码将发送至上述新手机号对应的飞书私聊。</div>
+            </div>
+          </div>
+          <button class="ant-btn ant-btn-primary" id="bind-go" type="submit"><svg class="ai" aria-hidden="true"><use href="#i-check"/></svg>确认绑定 / 更换</button>
+        </form>
+      </div>
+    </div>
   </div>
 </div>
 {% endblock %}
@@ -59,73 +172,288 @@
 {% block tail %}
 <script>
 (function () {
-  var form = document.getElementById('account-pw-form');
-  var btn = document.getElementById('pw-go');
-  var oldInp = document.getElementById('pw-old');
-  var password = document.getElementById('pw-new');
-  var confirmation = document.getElementById('pw-new2');
-  if (!form || !btn || !oldInp || !password || !confirmation) return;
-  var busy = false;
+  var hasBoundPhone = {{ 'true' if has_bound_phone else 'false' }};
 
-  [password, confirmation].forEach(function (input) {
-    input.addEventListener('input', function () {
-      confirmation.removeAttribute('aria-invalid');
-    });
-  });
+  function showToast(type, msg) {
+    if (window.MheroFeedback && typeof MheroFeedback.toast === 'function') {
+      MheroFeedback.toast(type, msg);
+    }
+  }
 
-  form.addEventListener('submit', async function (event) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (busy) return;
-    if (!oldInp.value) {
-      MheroFeedback.toast('error', '请输入当前密码');
-      oldInp.focus();
-      return;
+  function clearBtn(btn) {
+    if (!btn) return;
+    if (window.MheroFeedback && typeof MheroFeedback.clear === 'function') {
+      MheroFeedback.clear(btn);
     }
-    if (password.value !== confirmation.value) {
-      confirmation.setAttribute('aria-invalid', 'true');
-      confirmation.focus();
-      MheroFeedback.toast('error', '两次输入的新密码不一致');
-      return;
-    }
-    if (password.value.length < 10 || !/[a-z]/.test(password.value) || !/[A-Z]/.test(password.value) || !/\d/.test(password.value)) {
-      password.focus();
-      MheroFeedback.toast('error', '新密码至少 10 位，且同时包含大写字母、小写字母和数字');
-      return;
-    }
-    busy = true;
-    btn.disabled = true;
+  }
+
+  async function parseJsonSafe(resp) {
     try {
-      var resp = await fetch('/account/password', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest'
-        },
-        body: JSON.stringify({
-          old: oldInp.value,
-          new: password.value,
-          new2: confirmation.value
-        })
-      });
-      var data = {};
-      try { data = await resp.json(); } catch (_) {}
-      if (!resp.ok || !data.ok) {
-        MheroFeedback.toast('error', data.error || '密码修改失败，请重试');
+      var d = await resp.json();
+      return (d && typeof d === 'object') ? d : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function startCountdown(btn, seconds, idleLabel, onFinishCheck) {
+    var rem = Math.max(1, parseInt(seconds, 10) || 60);
+    btn.disabled = true;
+    btn.textContent = rem + ' 秒后重试';
+    var timer = setInterval(function () {
+      rem -= 1;
+      if (rem <= 0) {
+        clearInterval(timer);
+        btn.textContent = idleLabel;
+        btn.disabled = (typeof onFinishCheck === 'function') ? Boolean(onFinishCheck()) : false;
         return;
       }
-      form.reset();
-      MheroFeedback.toast('success', data.message || '密码已修改，下次登录请使用新密码');
-    } catch (_) {
-      MheroFeedback.toast('error', '网络连接异常，请稍后重试');
-    } finally {
-      busy = false;
-      if (window.MheroFeedback && typeof MheroFeedback.clear === 'function') MheroFeedback.clear(btn);
-      btn.disabled = false;
-    }
-  });
+      btn.textContent = rem + ' 秒后重试';
+    }, 1000);
+    return timer;
+  }
+
+  // ---- 左卡：飞书 OTP 修改登录密码（免输当前密码） ----
+  var pwForm = document.getElementById('account-pw-form');
+  var pwOtpInp = document.getElementById('pw-otp');
+  var pwOtpSendBtn = document.getElementById('pw-otp-send');
+  var pwNew = document.getElementById('pw-new');
+  var pwNew2 = document.getElementById('pw-new2');
+  var pwGoBtn = document.getElementById('pw-go');
+  var pwUnbindHint = document.getElementById('pw-unbind-hint');
+  var pwSending = false;
+  var pwSubmitting = false;
+
+  if (pwNew && pwNew2) {
+    [pwNew, pwNew2].forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        pwNew2.removeAttribute('aria-invalid');
+      });
+    });
+  }
+
+  if (pwOtpSendBtn) {
+    pwOtpSendBtn.addEventListener('click', async function () {
+      if (!hasBoundPhone) {
+        showToast('error', '请先在右侧完成手机号绑定后再获取验证码');
+        return;
+      }
+      if (pwSending || pwOtpSendBtn.disabled) return;
+      pwSending = true;
+      pwOtpSendBtn.disabled = true;
+      var startedCd = false;
+      try {
+        var resp = await fetch('/account/password/otp/send', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify({})
+        });
+        var data = await parseJsonSafe(resp);
+        if (!resp.ok || !data.ok) {
+          if (resp.status === 429 && data.retry_after) {
+            startedCd = true;
+            startCountdown(pwOtpSendBtn, data.retry_after, '获取飞书验证码', function () { return !hasBoundPhone; });
+          }
+          showToast('error', data.error || '验证码发送失败，请稍后重试');
+          return;
+        }
+        startedCd = true;
+        startCountdown(pwOtpSendBtn, data.cooldown || 60, '获取飞书验证码', function () { return !hasBoundPhone; });
+        showToast('success', data.message || '验证码已发送至您的飞书私聊');
+        if (pwOtpInp) pwOtpInp.focus();
+      } catch (_) {
+        showToast('error', '网络连接异常，请稍后重试');
+      } finally {
+        pwSending = false;
+        clearBtn(pwOtpSendBtn);
+        if (!startedCd) pwOtpSendBtn.disabled = !hasBoundPhone;
+      }
+    });
+  }
+
+  if (pwForm && pwGoBtn && pwOtpInp && pwNew && pwNew2) {
+    pwForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (pwSubmitting) return;
+      if (!hasBoundPhone) {
+        showToast('error', '请先在右侧完成手机号绑定后再修改密码');
+        return;
+      }
+      var codeVal = (pwOtpInp.value || '').replace(/\s+/g, '');
+      if (!/^\d{6}$/.test(codeVal)) {
+        pwOtpInp.focus();
+        showToast('error', '请输入 6 位数字飞书验证码');
+        return;
+      }
+      if (pwNew.value !== pwNew2.value) {
+        pwNew2.setAttribute('aria-invalid', 'true');
+        pwNew2.focus();
+        showToast('error', '两次输入的新密码不一致');
+        return;
+      }
+      if (pwNew.value.length < 10 || !/[a-z]/.test(pwNew.value) || !/[A-Z]/.test(pwNew.value) || !/\d/.test(pwNew.value)) {
+        pwNew.focus();
+        showToast('error', '新密码至少 10 位，且同时包含大写字母、小写字母和数字');
+        return;
+      }
+      pwSubmitting = true;
+      pwGoBtn.disabled = true;
+      try {
+        var resp = await fetch('/account/password', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify({
+            code: codeVal,
+            new: pwNew.value,
+            new2: pwNew2.value
+          })
+        });
+        var data = await parseJsonSafe(resp);
+        if (!resp.ok || !data.ok) {
+          showToast('error', data.error || '密码修改失败，请重试');
+          return;
+        }
+        pwForm.reset();
+        showToast('success', data.message || '密码已修改，下次登录请使用新密码');
+      } catch (_) {
+        showToast('error', '网络连接异常，请稍后重试');
+      } finally {
+        pwSubmitting = false;
+        clearBtn(pwGoBtn);
+        pwGoBtn.disabled = !hasBoundPhone;
+      }
+    });
+  }
+
+  // ---- 右卡：飞书 OTP 绑定 / 更换手机号（登录账号） ----
+  var phoneForm = document.getElementById('account-phone-form');
+  var bindPhoneInp = document.getElementById('bind-phone');
+  var bindOtpInp = document.getElementById('bind-otp');
+  var bindOtpSendBtn = document.getElementById('bind-otp-send');
+  var bindGoBtn = document.getElementById('bind-go');
+  var phoneStatusEl = document.getElementById('acc-phone-status');
+  var displayEl = document.getElementById('acc-display');
+  var bindSending = false;
+  var bindSubmitting = false;
+
+  function cleanMobile(raw) {
+    var d = String(raw || '').replace(/\D+/g, '');
+    if (d.length === 13 && d.indexOf('86') === 0) d = d.slice(2);
+    return /^1[3-9]\d{9}$/.test(d) ? d : '';
+  }
+
+  if (bindOtpSendBtn && bindPhoneInp) {
+    bindOtpSendBtn.addEventListener('click', async function () {
+      if (bindSending || bindOtpSendBtn.disabled) return;
+      var mob = cleanMobile(bindPhoneInp.value);
+      if (!mob) {
+        bindPhoneInp.focus();
+        showToast('error', '请输入有效的 11 位手机号');
+        return;
+      }
+      bindSending = true;
+      bindOtpSendBtn.disabled = true;
+      var startedCd = false;
+      try {
+        var resp = await fetch('/account/phone/otp/send', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify({ phone: mob })
+        });
+        var data = await parseJsonSafe(resp);
+        if (!resp.ok || !data.ok) {
+          if (resp.status === 429 && data.retry_after) {
+            startedCd = true;
+            startCountdown(bindOtpSendBtn, data.retry_after, '获取飞书验证码');
+          }
+          showToast('error', data.error || '验证码发送失败，请稍后重试');
+          return;
+        }
+        startedCd = true;
+        startCountdown(bindOtpSendBtn, data.cooldown || 60, '获取飞书验证码');
+        showToast('success', data.message || '验证码已发送至该手机号对应的飞书私聊');
+        if (bindOtpInp) bindOtpInp.focus();
+      } catch (_) {
+        showToast('error', '网络连接异常，请稍后重试');
+      } finally {
+        bindSending = false;
+        clearBtn(bindOtpSendBtn);
+        if (!startedCd) bindOtpSendBtn.disabled = false;
+      }
+    });
+  }
+
+  if (phoneForm && bindPhoneInp && bindOtpInp && bindGoBtn) {
+    phoneForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (bindSubmitting) return;
+      var mob = cleanMobile(bindPhoneInp.value);
+      if (!mob) {
+        bindPhoneInp.focus();
+        showToast('error', '请输入有效的 11 位手机号');
+        return;
+      }
+      var codeVal = (bindOtpInp.value || '').replace(/\s+/g, '');
+      if (!/^\d{6}$/.test(codeVal)) {
+        bindOtpInp.focus();
+        showToast('error', '请输入 6 位数字飞书验证码');
+        return;
+      }
+      bindSubmitting = true;
+      bindGoBtn.disabled = true;
+      try {
+        var resp = await fetch('/account/phone', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify({ phone: mob, code: codeVal })
+        });
+        var data = await parseJsonSafe(resp);
+        if (!resp.ok || !data.ok) {
+          showToast('error', data.error || '手机号绑定失败，请重试');
+          return;
+        }
+        phoneForm.reset();
+        hasBoundPhone = true;
+        if (phoneStatusEl) {
+          phoneStatusEl.textContent = '已绑定';
+          phoneStatusEl.className = 'ant-tag ant-tag-success';
+        }
+        if (pwUnbindHint) pwUnbindHint.hidden = true;
+        if (pwOtpSendBtn) pwOtpSendBtn.disabled = false;
+        if (pwGoBtn) pwGoBtn.disabled = false;
+        if (displayEl && data.display) displayEl.textContent = data.display;
+        var nameRow = document.getElementById('acc-name-row');
+        if (nameRow) nameRow.remove();
+        showToast('success', data.message || '登录手机号已绑定更新');
+      } catch (_) {
+        showToast('error', '网络连接异常，请稍后重试');
+      } finally {
+        bindSubmitting = false;
+        clearBtn(bindGoBtn);
+        bindGoBtn.disabled = false;
+      }
+    });
+  }
 })();
 </script>
 {% endblock %}

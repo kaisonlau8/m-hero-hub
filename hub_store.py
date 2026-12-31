@@ -806,3 +806,71 @@ def delete_announcement(conn: sqlite3.Connection, ann_id: int) -> bool:
         conn.execute("DELETE FROM announcement_reads WHERE announcement_id = ?", (int(ann_id),))
         cur = conn.execute("DELETE FROM announcements WHERE id = ?", (int(ann_id),))
         return cur.rowcount > 0
+
+
+def migrate_account_username(conn: sqlite3.Connection, old_username: str, new_username: str) -> dict[str, int]:
+    """账号换绑手机号后，在同一事务内迁移权限申请、公告已读记录及定向公告目标人员。"""
+    old_u = str(old_username or "").strip().lower()
+    new_u = str(new_username or "").strip().lower()
+    if not old_u or not new_u or old_u == new_u:
+        return {"access_requests": 0, "announcement_reads": 0, "announcements": 0}
+
+    ann_updated = 0
+    with conn:
+        cur_req = conn.execute(
+            "UPDATE access_requests SET applicant_username = ? WHERE lower(applicant_username) = ?",
+            (new_u, old_u),
+        )
+        # 若新旧账号对同一公告均存在已读记录，先删除旧账号冲突行避免主键冲突
+        conn.execute(
+            """
+            DELETE FROM announcement_reads
+             WHERE lower(username) = ?
+               AND announcement_id IN (
+                   SELECT announcement_id FROM announcement_reads WHERE lower(username) = ?
+               )
+            """,
+            (old_u, new_u),
+        )
+        cur_reads = conn.execute(
+            "UPDATE announcement_reads SET username = ? WHERE lower(username) = ?",
+            (new_u, old_u),
+        )
+        rows = conn.execute(
+            "SELECT id, target_values_json FROM announcements WHERE target_type = 'users'"
+        ).fetchall()
+        for row in rows:
+            try:
+                vals = json.loads(row["target_values_json"] or "[]")
+            except Exception:
+                continue
+            if not isinstance(vals, list):
+                continue
+            changed = False
+            dedup: list[str] = []
+            seen: set[str] = set()
+            for item in vals:
+                raw_s = str(item or "").strip()
+                if not raw_s:
+                    continue
+                low = raw_s.lower()
+                if low == old_u:
+                    mapped = new_u
+                    changed = True
+                else:
+                    mapped = raw_s
+                m_low = mapped.lower()
+                if m_low not in seen:
+                    seen.add(m_low)
+                    dedup.append(mapped)
+            if changed:
+                conn.execute(
+                    "UPDATE announcements SET target_values_json = ? WHERE id = ?",
+                    (json.dumps(dedup, ensure_ascii=False), int(row["id"])),
+                )
+                ann_updated += 1
+    return {
+        "access_requests": int(cur_req.rowcount or 0),
+        "announcement_reads": int(cur_reads.rowcount or 0),
+        "announcements": ann_updated,
+    }
