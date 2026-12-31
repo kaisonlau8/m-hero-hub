@@ -127,24 +127,24 @@ def test_hub_cards_strictly_follow_five_tier_role_templates_in_real_time(monkeyp
     c = module.app.test_client()
 
     expected = {
-        ("adm", "刘超管", "admin", True, False): set(DEFAULT_ROLE_TEMPLATES["admin"]["apps"]) | {"store_map", "heatmap"},
-        ("ro", "王只读", "readonly_admin", False, True): set(DEFAULT_ROLE_TEMPLATES["readonly_admin"]["apps"]) | {"store_map", "heatmap"},
-        ("sup_east", "张华东", "supervisor", False, False): set(DEFAULT_ROLE_TEMPLATES["supervisor"]["apps"]) | {"store_map", "heatmap"},
-        ("store_wh", "武汉店长", "store", False, False): set(DEFAULT_ROLE_TEMPLATES["store"]["apps"]) | {"store_map", "heatmap"},
-        ("plain_u", "赵用户", "user", False, False): set(DEFAULT_ROLE_TEMPLATES["user"]["apps"]) | {"store_map", "heatmap"},
+        ("adm", "刘超管", "admin", True, False): set(DEFAULT_ROLE_TEMPLATES["admin"]["apps"]) | {"mcp", "store_map", "heatmap"},
+        ("ro", "王只读", "readonly_admin", False, True): set(DEFAULT_ROLE_TEMPLATES["readonly_admin"]["apps"]) | {"mcp", "store_map", "heatmap"},
+        ("sup_east", "张华东", "supervisor", False, False): set(DEFAULT_ROLE_TEMPLATES["supervisor"]["apps"]) | {"mcp", "store_map", "heatmap"},
+        ("store_wh", "武汉店长", "store", False, False): set(DEFAULT_ROLE_TEMPLATES["store"]["apps"]) | {"mcp", "store_map", "heatmap"},
+        ("plain_u", "赵用户", "user", False, False): set(DEFAULT_ROLE_TEMPLATES["user"]["apps"]) | {"mcp", "store_map", "heatmap"},
     }
     for (uname, disp, role, ga, gr), exp_ids in expected.items():
         c.set_cookie("mh_hub", _sign(module, uname, disp, role, ga=ga, gr=gr), domain="hub.test")
         ids = {s["id"] for s in c.get("/api/status", base_url="http://hub.test").get_json()["services"]}
         assert ids == exp_ids, f"role={role}: got {ids}, expected {exp_ids}"
 
-    # 实时取消 store 模板的 contacts：不重登即刻从黄页隐藏 contacts，但 store_map/heatmap 仍保留
+    # 实时取消 store 模板的 contacts：不重登即刻从黄页隐藏 contacts，但 mcp/store_map/heatmap 仍保留
     save_role_template(pol_file, "store", ["cleaner", "report", "nss", "accident", "vip"])
     c.set_cookie("mh_hub", _sign(module, "store_wh", "武汉店长", "store"), domain="hub.test")
     ids_after = {s["id"] for s in c.get("/api/status", base_url="http://hub.test").get_json()["services"]}
     assert "contacts" not in ids_after
     assert "groups" not in ids_after
-    assert "store_map" in ids_after and "heatmap" in ids_after
+    assert "mcp" in ids_after and "store_map" in ids_after and "heatmap" in ids_after
     assert "report" in ids_after
 
 

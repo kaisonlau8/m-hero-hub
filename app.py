@@ -78,6 +78,13 @@ _auth = _mhero_auth_init(
     userbar_accounts_url="/admin/accounts",
 )   # top-right user bar: 账号设置 + 退出登录
 
+_DEFAULT_MCP_DOC_URL = "https://m-hero.feishu.cn/docx/DAQpdHOlooUWbCxVX5nc6BchnAe"
+
+
+def _mcp_doc_url() -> str:
+    return (os.getenv("MHERO_MCP_DOC_URL") or "").strip() or _DEFAULT_MCP_DOC_URL
+
+
 # 默认只写本地入口；公网 URL 放在未入库的 config/services.local.json
 _SERVICE_DEFS = [
     {
@@ -185,6 +192,19 @@ _SERVICE_DEFS = [
         "accent": "blue",
     },
     {
+        "id": "mcp",
+        "group": "platform",
+        "icon": "control",
+        "name": "猛士售后MCP",
+        "desc": "AI 智能体标准化接入指南（OAuth 2.0 个人同权鉴权）",
+        "keywords": ["MCP", "AI", "Agent", "OAuth", "接入指南", "猛士售后MCP"],
+        # 全员默认开放文档外链，不做本地端口与远端探活，状态恒定在线。
+        "local": _DEFAULT_MCP_DOC_URL,
+        "accent": "purple",
+        "always_visible": True,
+        "no_probe": True,
+    },
+    {
         "id": "store_map",
         "group": "map",
         "icon": "shop",
@@ -234,9 +254,13 @@ def _load_public_urls() -> dict[str, str]:
 
 def _services() -> list[dict]:
     public = _load_public_urls()
+    mcp_env = (os.getenv("MHERO_MCP_DOC_URL") or "").strip()
     rows = []
     for svc in _SERVICE_DEFS:
-        url = public.get(svc["id"]) or svc["local"]
+        if svc["id"] == "mcp":
+            url = mcp_env or public.get("mcp") or _DEFAULT_MCP_DOC_URL
+        else:
+            url = public.get(svc["id"]) or svc["local"]
         rows.append({**svc, "url": url})
     return rows
 
@@ -641,6 +665,9 @@ def probe_services() -> list[dict]:
     local_states: dict[int, bool] = {}
     http_targets: dict[int, str] = {}
     for idx, svc in enumerate(visible_svcs):
+        if svc.get("no_probe"):
+            local_states[idx] = False
+            continue
         port = svc.get("port")
         local_up = bool(_port_open(int(port))) if port else False
         local_states[idx] = local_up
@@ -674,7 +701,9 @@ def probe_services() -> list[dict]:
     rows = []
     for idx, svc in enumerate(visible_svcs):
         local_up = local_states[idx]
-        if idx in http_targets:
+        if svc.get("no_probe"):
+            healthy = True
+        elif idx in http_targets:
             healthy = bool(http_results.get(idx, False))
         else:
             healthy = local_up

@@ -276,16 +276,93 @@ def test_hub_groups_four_core_mid_platforms(monkeypatch):
     assert 'data-group="platform"' in html
     assert "核心中台" in html and "业务应用" in html and "网点与热力图" in html
     platform_ids = [s["id"] for s in module._SERVICE_DEFS if s.get("group") == "platform"]
-    assert platform_ids == ["district", "contacts", "groups", "heroclaw"]
-    # 验证渲染的「核心中台」分组包含全部 4 张卡片
+    assert platform_ids == ["district", "contacts", "groups", "heroclaw", "mcp"]
+    # 验证渲染的「核心中台」分组包含全部 5 张卡片（含猛士售后MCP）
     plat_start = html.find('data-group="platform"')
     biz_start = html.find('data-group="business"')
     assert plat_start != -1 and biz_start > plat_start
     plat_section = html[plat_start:biz_start]
-    for title in ("DMS 数据同步控制台", "猛士联络人", "门店与用户分群", "HeroClaw通知控制台"):
+    for title in ("DMS 数据同步控制台", "猛士联络人", "门店与用户分群", "HeroClaw通知控制台", "猛士售后MCP"):
         assert title in plat_section
     acct_tpl = (ROOT / "templates" / "accounts_data.html").read_text(encoding="utf-8")
     assert "role-template-table" in acct_tpl
+
+
+def test_mcp_card_all_five_roles_no_probe_and_env_override(monkeypatch, tmp_path):
+    from mhero_auth.policy import DEFAULT_ROLE_TEMPLATES, save_role_template
+
+    default_url = "https://m-hero.feishu.cn/docx/DAQpdHOlooUWbCxVX5nc6BchnAe"
+    monkeypatch.delenv("MHERO_MCP_DOC_URL", raising=False)
+    pol_file = tmp_path / "permissions-policy.json"
+    for rk in ("readonly_admin", "supervisor", "store", "user"):
+        save_role_template(pol_file, rk, DEFAULT_ROLE_TEMPLATES[rk]["apps"])
+
+    module = load_app(monkeypatch, auth="on")
+    monkeypatch.setenv("MHERO_AUTH_POLICY_FILE", str(pol_file))
+    module.app.config["POLICY_FILE"] = str(pol_file)
+    module._auth.cfg.policy_file = str(pol_file)
+    module._auth.cfg.require_app = True
+
+    svc = next(s for s in module._SERVICE_DEFS if s["id"] == "mcp")
+    assert svc["group"] == "platform"
+    assert svc["icon"] == "control"
+    assert svc["name"] == "猛士售后MCP"
+    assert svc["accent"] == "purple"
+    assert svc.get("always_visible") is True
+    assert svc.get("no_probe") is True
+    assert not svc.get("port")
+    sprite = (ROOT / "ds" / "sprite.svg").read_text(encoding="utf-8")
+    assert 'id="i-control"' in sprite
+
+    for kw in ("MCP", "AI", "OAuth", "接入指南", "猛士售后MCP"):
+        assert any(item["id"] == "mcp" for item in module.search_services(kw))
+
+    # 不做端口/HTTP 探活，且即使全站探活失败仍恒定在线
+    probed_urls = []
+    module._port_open = lambda *a, **k: False
+    module._http_ok = lambda url, timeout=1.2: probed_urls.append(url) or False
+
+    c = module.app.test_client()
+    five_roles = [
+        ("u_adm", "超管甲", "admin", True, False),
+        ("u_ro", "只读乙", "readonly_admin", False, True),
+        ("u_sup", "督导丙", "supervisor", False, False),
+        ("u_st", "店长丁", "store", False, False),
+        ("u_usr", "员工戊", "user", False, False),
+    ]
+    for uname, dn, role, ga, gr in five_roles:
+        tok = module._auth._sign({
+            "app": "hub", "sub": uname, "name": uname, "dn": dn, "em": "",
+            "role": role, "exp": time.time() + 3600, "rv": time.time() + 3600,
+            "ap": ["hub"], "ga": ga, "gr": gr, "iat": time.time(),
+        })
+        c.set_cookie("mh_hub", tok, domain="hub.test")
+        probed_urls.clear()
+        resp = c.get("/", base_url="http://hub.test")
+        assert resp.status_code == 200, role
+        html = resp.get_data(as_text=True)
+        assert 'data-id="mcp"' in html, role
+        assert "猛士售后MCP" in html, role
+        assert f'href="{default_url}" target="_blank" rel="noopener noreferrer"' in html, role
+        assert not any("feishu.cn" in u for u in probed_urls)
+        api = c.get("/api/status", base_url="http://hub.test").get_json()
+        mcp_row = next(s for s in api["services"] if s["id"] == "mcp")
+        assert mcp_row["online"] is True and mcp_row["url"] == default_url
+
+    # 不进入 /access-requests 待申请系统列表
+    c.set_cookie("mh_hub", module._auth._sign({
+        "app": "hub", "sub": "u_usr", "name": "u_usr", "dn": "员工戊", "em": "",
+        "role": "user", "exp": time.time() + 3600, "rv": time.time() + 3600,
+        "ap": ["hub"], "ga": False, "gr": False, "iat": time.time(),
+    }), domain="hub.test")
+    req_html = c.get("/access-requests", base_url="http://hub.test").get_data(as_text=True)
+    assert 'value="mcp"' not in req_html
+
+    # 环境变量 MHERO_MCP_DOC_URL 优先覆盖默认飞书文档地址
+    custom_url = "https://m-hero.feishu.cn/docx/CustomGuideToken123"
+    monkeypatch.setenv("MHERO_MCP_DOC_URL", custom_url)
+    api_override = c.get("/api/status", base_url="http://hub.test").get_json()
+    assert next(s for s in api_override["services"] if s["id"] == "mcp")["url"] == custom_url
 
 
 def test_api_status_concurrent_and_never_502_on_probe_exception(monkeypatch):
