@@ -171,3 +171,110 @@ def test_accounts_unconfigured_copy(monkeypatch):
     assert "账号服务未配置" in page.get_data(as_text=True)
     warned = client.get("/admin/accounts?err=请重新操作", base_url="http://hub.test")
     assert "请重新操作" in warned.get_data(as_text=True)
+
+
+def test_create_form_modal_layering_ajax_flow_and_no_stuck_button(monkeypatch, tmp_path):
+    """P0 回归测试：确认弹窗 z-index 必须严格高于业务弹窗、feedback.js 跳过 defaultPrevented、
+    新建账号 AJAX /prepare -> /execute 完整闭环且所有内联脚本通过 node --check。"""
+    import re
+    import subprocess
+    import sys
+
+    auth_tests_dir = ROOT.parent / "m-hero-1" / "m-hero-auth" / "tests"
+    if str(auth_tests_dir) not in sys.path:
+        sys.path.insert(0, str(auth_tests_dir))
+    from fakes import FakeCasdoor
+    from mhero_auth.accounts import AccountService
+
+    # 1) 静态层级与事件防卡死硬约束
+    fb_js = (ROOT / "ds" / "feedback.js").read_text(encoding="utf-8")
+    fb_css = (ROOT / "ds" / "feedback.css").read_text(encoding="utf-8")
+    lite_css = (ROOT / "ds" / "antd-lite.css").read_text(encoding="utf-8")
+    acct_shell = (ROOT / "templates" / "accounts.html").read_text(encoding="utf-8")
+    acct_profile = (ROOT / "templates" / "account.html").read_text(encoding="utf-8")
+
+    # MheroFeedback.confirm 遮罩层 z-index=1950，严格高于 .rbac-modal-mask(1150) 且低于 toast(2010)
+    m_rbac = re.search(r"\.rbac-modal-mask\s*\{[^}]*z-index:\s*(\d+)", acct_shell, re.S)
+    m_fb_css = re.search(r"\.ds-fb-modal-backdrop\s*\{[^}]*z-index:\s*(\d+)", fb_css, re.S)
+    m_lite = re.search(r"\.ds-fb-modal-backdrop\s*\{[^}]*z-index:\s*(\d+)", lite_css, re.S)
+    m_msg = re.search(r"\.ant-message\s*\{[^}]*z-index:\s*(\d+)", fb_css, re.S)
+    assert m_rbac and m_fb_css and m_lite and m_msg
+    assert int(m_rbac.group(1)) < int(m_fb_css.group(1)) < int(m_msg.group(1))
+    assert int(m_lite.group(1)) == int(m_fb_css.group(1)) == 1950
+    assert 'backdrop.style.zIndex = "1950"' in fb_js
+    assert "if (e.defaultPrevented) return;" in fb_js
+    assert 'id="account-pw-form"' in acct_profile and "data-feedback-off" in acct_profile
+
+    # feedback.js 语法校验
+    proc_fb = subprocess.run(["node", "--check", str(ROOT / "ds" / "feedback.js")], capture_output=True, text=True)
+    assert proc_fb.returncode == 0, proc_fb.stderr
+
+    # 2) 真路由 /admin/accounts -> AJAX /prepare -> /execute 完整闭环 + 脚本语法检查
+    module = load_app(monkeypatch, auth="on")
+    fake = FakeCasdoor()
+    fake.seed("alice", "admin")
+    svc = AccountService(fake, audit_path=str(tmp_path / "a.log"), revoke_path=str(tmp_path / "rv.json"), secret="k" * 32)
+    module.app.config["ACCOUNT_SERVICE"] = svc
+    tok = module._auth._sign({
+        "app": "hub", "sub": "alice", "name": "alice", "dn": "爱丽丝", "em": "",
+        "role": "admin", "exp": time.time() + 3600, "rv": time.time() + 3600,
+        "ap": ["hub"], "ga": True, "iat": time.time(),
+    })
+    c = module.app.test_client()
+    c.set_cookie("mh_hub", tok, domain="hub.test")
+
+    page_html = c.get("/admin/accounts", base_url="http://hub.test").get_data(as_text=True)
+    assert 'id="create-form" data-feedback-off' in page_html
+    assert 'id="hub-reset-form" data-feedback-off' in page_html
+    assert "setBtnBusy(btn, false)" in page_html
+    assert "document.querySelector('.ds-fb-modal-backdrop')" in page_html
+
+    # 检查渲染后的内联脚本全部通过 node --check
+    inline_scripts = re.findall(r"<script(?![^>]*(?:src=|type=[\"']application/json[\"']))[^>]*>(.*?)</script>", page_html, flags=re.S | re.I)
+    assert inline_scripts
+    for idx, src in enumerate(inline_scripts):
+        js_f = tmp_path / f"acct_inline_{idx}.js"
+        js_f.write_text(src, encoding="utf-8")
+        proc = subprocess.run(["node", "--check", str(js_f)], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+
+    ajax_hdrs = {
+        "Origin": "http://hub.test",
+        "Accept": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+    }
+    # 弱密码被 /prepare 以 400 JSON 拒绝
+    r_bad = c.post(
+        "/admin/accounts/prepare",
+        base_url="http://hub.test",
+        headers=ajax_hdrs,
+        data={"action": "create", "name": "newstaff", "display": "新员工", "password": "short", "level": "supervisor"},
+    )
+    assert r_bad.status_code == 400
+    assert r_bad.get_json()["ok"] is False and "密码" in r_bad.get_json()["error"]
+
+    # 合法 /prepare -> 返回 confirm.token -> /execute 创建成功并返回 enriched account
+    create_data = {
+        "action": "create",
+        "name": "newstaff",
+        "display": "新员工",
+        "password": "ValidPassword123",
+        "level": "supervisor",
+        "apps": ["report", "hub"],
+    }
+    r_prep = c.post("/admin/accounts/prepare", base_url="http://hub.test", headers=ajax_hdrs, data=create_data)
+    assert r_prep.status_code == 200
+    prep = r_prep.get_json()
+    assert prep["ok"] is True and prep["confirm"]["token"]
+    assert "新员工" in prep["confirm"]["summary"]
+
+    r_exec = c.post(
+        "/admin/accounts/execute",
+        base_url="http://hub.test",
+        headers=ajax_hdrs,
+        data={**create_data, "token": prep["confirm"]["token"]},
+    )
+    assert r_exec.status_code == 200
+    res = r_exec.get_json()
+    assert res["ok"] is True and res["account"]["name"] == "newstaff" and res["account"]["display"] == "新员工"
+    assert "newstaff" in fake.users

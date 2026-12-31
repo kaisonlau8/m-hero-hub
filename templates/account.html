@@ -42,7 +42,7 @@
 <div class="ant-card" style="max-width:600px;margin-top:20px">
   <div class="ant-card-head"><h2 class="ant-card-head-title">修改登录密码</h2></div>
   <div class="ant-card-body">
-  <form id="account-pw-form" method="post" action="/account/password" autocomplete="off">
+  <form id="account-pw-form" method="post" action="/account/password" autocomplete="off" data-feedback-off>
     <div class="ant-form-item"><label class="ant-form-item-label" for="pw-old">当前密码</label>
       <div class="ant-form-item-control"><input class="ant-input" type="password" id="pw-old" name="old" required autocomplete="current-password"></div></div>
     <div class="ant-form-item"><label class="ant-form-item-label" for="pw-new">新密码</label>
@@ -122,6 +122,7 @@
       MheroFeedback.toast('error', '网络连接异常，请稍后重试');
     } finally {
       busy = false;
+      if (window.MheroFeedback && typeof MheroFeedback.clear === 'function') MheroFeedback.clear(btn);
       btn.disabled = false;
     }
   });

@@ -120,7 +120,10 @@ html.ant-booting .container {
   border-color: var(--ant-error-border);
 }
 
-/* ---- Message（右上浮层、白底、阴影，沿用 antd-lite.css 统一规格，提高层级盖过弹窗） ---- */
+/* ---- Message / Modal（提高层级确保确认弹窗与轻提示始终盖过页面自定义弹窗） ---- */
+.ds-fb-modal-backdrop {
+  z-index: 1950;
+}
 .ant-message {
   z-index: 2010;
 }

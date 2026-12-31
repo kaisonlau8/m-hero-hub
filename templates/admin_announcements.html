@@ -758,6 +758,7 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
+      if (document.querySelector('.ds-fb-modal-backdrop')) return;
       if (readsModal && !readsModal.hidden) closeMask(readsModal);
       else if (edModal && !edModal.hidden) closeMask(edModal);
     }

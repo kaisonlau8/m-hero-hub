@@ -520,7 +520,10 @@
     }
   });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && openModals.length) closeModal();
+    if (e.key === 'Escape') {
+      if (document.querySelector('.ds-fb-modal-backdrop')) return;
+      if (openModals.length) closeModal();
+    }
   });
 
   // ---- 多维筛选账号名录 ----
@@ -807,6 +810,36 @@
     }
   }
 
+  function setBtnBusy(btn, busy) {
+    if (!btn) return;
+    if (busy) {
+      btn.disabled = true;
+      if (window.MheroFeedback && typeof MheroFeedback.loading === 'function') {
+        MheroFeedback.loading(btn);
+      }
+    } else {
+      if (window.MheroFeedback && typeof MheroFeedback.clear === 'function') {
+        MheroFeedback.clear(btn);
+      }
+      btn.disabled = false;
+    }
+  }
+
+  async function parseJsonSafe(resp) {
+    try {
+      var data = await resp.json();
+      return (data && typeof data === 'object') ? data : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function escapeAttr(val) {
+    var s = String(val || '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(s);
+    return s.replace(/["\\]/g, '\\$&');
+  }
+
   function roleTagClass(level) {
     if (level === 'admin') return 'ant-tag ant-tag-processing';
     if (level === 'supervisor') return 'ant-tag ant-tag-success';
@@ -819,13 +852,14 @@
     boot.accounts[acct.name] = acct;
     var tbody = document.querySelector('#acct-table tbody');
     if (!tbody) return;
-    var tr = tbody.querySelector('tr[data-user="' + CSS.escape(acct.name) + '"]');
+    var tr = tbody.querySelector('tr[data-user="' + escapeAttr(acct.name) + '"]');
     var created = false;
     if (!tr) {
+      tbody.querySelectorAll('tr:not([data-user])').forEach(function (emptyRow) { emptyRow.remove(); });
       tr = document.createElement('tr');
       tr.setAttribute('data-user', acct.name);
       for (var i = 0; i < 6; i++) tr.appendChild(document.createElement('td'));
-      tbody.appendChild(tr);
+      tbody.insertBefore(tr, tbody.firstChild);
       created = true;
     }
     tr.setAttribute('data-display', acct.display || '');
@@ -966,7 +1000,8 @@
     }
     if (!ok) return;
     var prevScroll = window.scrollY;
-    tog.disabled = true;
+    setBtnBusy(tog, true);
+    var updatedSelfLocked = false;
     try {
       var resp = await fetch('/admin/accounts/toggle-disabled', {
         method: 'POST',
@@ -974,14 +1009,19 @@
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ name: uname, disabled: nextDis ? '1' : '0' })
       });
-      var data = await resp.json();
-      if (!resp.ok || !data.ok) throw new Error(data.error || '操作失败');
-      if (data.account) renderAccountRow(data.account);
+      var data = await parseJsonSafe(resp);
+      if (!resp.ok || !data.ok) throw new Error(data.error || ('操作失败（HTTP ' + resp.status + '）'));
+      if (data.account) {
+        renderAccountRow(data.account);
+        updatedSelfLocked = Boolean(data.account.is_self && !data.account.disabled);
+      }
       notifyFeedback(data.message || ('已' + verb + '账号「' + disp + '」'), 'success');
       window.scrollTo({ top: prevScroll, behavior: 'instant' });
     } catch (err) {
-      tog.disabled = false;
       notifyFeedback(err.message || '操作失败', 'error');
+    } finally {
+      setBtnBusy(tog, false);
+      if (updatedSelfLocked) tog.disabled = true;
     }
   });
 
@@ -997,7 +1037,7 @@
         apps.push(cb.value);
       });
       var prevScroll = window.scrollY;
-      if (btn) btn.disabled = true;
+      setBtnBusy(btn, true);
       try {
         var resp = await fetch('/admin/accounts/template', {
           method: 'POST',
@@ -1005,8 +1045,8 @@
           headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
           body: JSON.stringify({ role: role, apps: apps })
         });
-        var data = await resp.json();
-        if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
+        var data = await parseJsonSafe(resp);
+        if (!resp.ok || !data.ok) throw new Error(data.error || ('保存失败（HTTP ' + resp.status + '）'));
         boot.templates[role] = data.apps || apps;
         // 同步刷新页面上所有跟随该角色模板的账号行
         Object.keys(boot.accounts || {}).forEach(function (u) {
@@ -1022,7 +1062,7 @@
       } catch (err) {
         notifyFeedback(err.message || '保存失败', 'error');
       } finally {
-        if (btn) btn.disabled = false;
+        setBtnBusy(btn, false);
       }
     });
   });
@@ -1034,7 +1074,7 @@
       e.preventDefault();
       var btn = editForm.querySelector('button[type="submit"]');
       var prevScroll = window.scrollY;
-      if (btn) btn.disabled = true;
+      setBtnBusy(btn, true);
       try {
         var resp = await fetch('/admin/accounts/binding', {
           method: 'POST',
@@ -1042,8 +1082,8 @@
           headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
           body: new FormData(editForm)
         });
-        var data = await resp.json();
-        if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
+        var data = await parseJsonSafe(resp);
+        if (!resp.ok || !data.ok) throw new Error(data.error || ('保存失败（HTTP ' + resp.status + '）'));
         closeModal(editModal);
         if (data.account) renderAccountRow(data.account);
         notifyFeedback(data.message || '账号权限已更新', 'success');
@@ -1051,21 +1091,24 @@
       } catch (err) {
         notifyFeedback(err.message || '保存失败', 'error');
       } finally {
-        if (btn) btn.disabled = false;
+        setBtnBusy(btn, false);
       }
     });
   }
 
-  // 4) 新建账号 / 重置密码：两步确认弹窗 + AJAX 原地刷新
+  // 4) 新建账号 / 重置密码：二次确认弹窗（z-index 1950 置顶显示）+ AJAX 原地刷新，绝不卡死置灰
   function wirePreparedModalForm(formId, modalEl) {
     var form = document.getElementById(formId);
     if (!form) return;
+    var submitting = false;
     form.addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (submitting) return;
       if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
       var btn = form.querySelector('button[type="submit"]');
       var prevScroll = window.scrollY;
-      if (btn) btn.disabled = true;
+      submitting = true;
+      setBtnBusy(btn, true);
       try {
         var fd = new FormData(form);
         var prepResp = await fetch('/admin/accounts/prepare', {
@@ -1074,19 +1117,23 @@
           headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
           body: fd
         });
-        var prep = await prepResp.json();
-        if (!prepResp.ok || !prep.ok) throw new Error(prep.error || '校验失败');
+        var prep = await parseJsonSafe(prepResp);
+        if (!prepResp.ok || !prep.ok) throw new Error(prep.error || ('提交校验失败（HTTP ' + prepResp.status + '）'));
         var conf = prep.confirm || {};
+        // 弹出顶层确认框前先恢复按钮状态，取消时无需等待即可立即编辑重试
+        setBtnBusy(btn, false);
         var agreed = true;
         if (window.MheroFeedback && typeof MheroFeedback.confirm === 'function') {
           agreed = await MheroFeedback.confirm({
             title: '请确认：' + (conf.title || '账号操作'),
             content: conf.summary || '确认执行该账号操作？',
             type: 'warning',
-            okText: '确认执行'
+            okText: '确认执行',
+            cancelText: '返回修改'
           });
         }
         if (!agreed) return;
+        setBtnBusy(btn, true);
         var execFd = new FormData(form);
         execFd.set('token', conf.token || '');
         var execResp = await fetch('/admin/accounts/execute', {
@@ -1095,17 +1142,18 @@
           headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
           body: execFd
         });
-        var res = await execResp.json();
-        if (!execResp.ok || !res.ok) throw new Error(res.error || '执行失败');
+        var res = await parseJsonSafe(execResp);
+        if (!execResp.ok || !res.ok) throw new Error(res.error || ('执行失败（HTTP ' + execResp.status + '）'));
         closeModal(modalEl);
         form.reset();
         if (res.account) renderAccountRow(res.account);
         notifyFeedback(res.message || '操作已完成', 'success');
         window.scrollTo({ top: prevScroll, behavior: 'instant' });
       } catch (err) {
-        notifyFeedback(err.message || '操作失败', 'error');
+        notifyFeedback(err.message || '操作失败，请稍后重试', 'error');
       } finally {
-        if (btn) btn.disabled = false;
+        submitting = false;
+        setBtnBusy(btn, false);
       }
     });
   }
