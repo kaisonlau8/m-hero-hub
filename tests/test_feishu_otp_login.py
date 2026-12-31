@@ -165,7 +165,7 @@ def test_feishu_otp_full_login_auto_register_ticket_logout_and_ui_compliance(mon
     r_login = c.get("/_auth/login?next=%2Ftimeout%2Fgroups", base_url=base_url)
     assert r_login.status_code == 200
     login_html = r_login.get_data(as_text=True)
-    assert "猛士服务运营" in login_html and "飞书绑定手机号" in login_html and "获取验证码" in login_html
+    assert "猛士售后智能管理" in login_html and "猛士服务运营" not in login_html and "飞书绑定手机号" in login_html and "获取验证码" in login_html
     assert "▼" not in login_html and "▾" not in login_html
     assert "ant-page-header-sub" not in login_html.split("<body", 1)[1]
     visible_login = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", "", login_html, flags=re.S | re.I)

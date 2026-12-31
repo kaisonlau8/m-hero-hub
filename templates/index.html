@@ -1,9 +1,73 @@
 {% extends "base.html" %}
-{% block title %}功能控制台入口 · 猛士服务运营{% endblock %}
+{% block title %}功能控制台入口 · 猛士售后智能管理{% endblock %}
 {% block page_id %}hub{% endblock %}
 {% block spin_tip %}正在加载服务状态…{% endblock %}
 {% block body %}
 <style>
+  /* 首页顶部公告区 */
+  .hub-ann-card {
+    margin-bottom: var(--ant-space-5);
+    border-radius: var(--radius-2xl);
+    overflow: hidden;
+  }
+  .hub-ann-hd {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 18px; border-bottom: 1px solid var(--ant-color-split);
+    background: var(--color-background-secondary-default);
+  }
+  .hub-ann-hd-left { display: flex; align-items: center; gap: 8px; font: var(--type-headline); color: var(--color-text-primary); }
+  .hub-ann-hd-left .ai { color: var(--ant-primary); }
+  .hub-ann-list { display: flex; flex-direction: column; }
+  .hub-ann-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 18px; border-bottom: 1px solid var(--ant-color-split);
+    color: var(--color-text-primary); text-decoration: none;
+    transition: background-color 140ms ease;
+  }
+  .hub-ann-item:last-child { border-bottom: 0; }
+  @media (hover: hover) {
+    .hub-ann-item:hover { background: var(--color-dropdown-item-hover-background); text-decoration: none; }
+  }
+  .hub-ann-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex: none; background: #dc2626;
+  }
+  .hub-ann-dot.is-read { background: transparent; border: 1px solid var(--ant-color-border); }
+  .hub-ann-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 14px; }
+  .hub-ann-meta { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--color-text-secondary); white-space: nowrap; }
+
+  /* 首页必读公告自动弹窗 */
+  .hub-pop-mask {
+    position: fixed; inset: 0; z-index: 1150;
+    background: var(--color-overlay, rgba(15, 23, 42, .45));
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .hub-pop-mask[hidden] { display: none !important; }
+  .hub-pop-dialog {
+    width: min(680px, 100%); max-height: 88vh;
+    background: var(--ant-color-bg-container, #fff);
+    border: 1px solid var(--ant-color-split);
+    border-radius: 18px; box-shadow: var(--shadow-lg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .hub-pop-hd {
+    padding: 18px 24px; border-bottom: 1px solid var(--ant-color-split);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+  }
+  .hub-pop-hd h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--color-text-primary); }
+  .hub-pop-bd {
+    padding: 24px; flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    overscroll-behavior: contain; line-height: 1.7; font-size: 14.5px; color: var(--color-text-primary);
+  }
+  .hub-pop-bd img { max-width: 100%; height: auto; border-radius: 10px; margin: 8px 0; }
+  .hub-pop-bd table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+  .hub-pop-bd th, .hub-pop-bd td { border: 1px solid var(--ant-color-split); padding: 8px 10px; text-align: left; }
+  .hub-pop-bd blockquote { margin: 10px 0; padding: 10px 14px; border-radius: 10px; background: var(--color-background-secondary-default); border: 1px solid var(--ant-color-split); color: var(--color-text-secondary); }
+  .hub-pop-ft {
+    padding: 16px 24px; border-top: 1px solid var(--ant-color-split);
+    background: var(--color-background-secondary-default);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+  }
+
   /* 服务卡片栅格：桌面 3 列 / 平板 2 列 / 手机 1 列 */
   .hub-sections { display: flex; flex-direction: column; gap: var(--ant-space-5); }
   .hub-section-title {
@@ -21,14 +85,13 @@
   @media (max-width: 768px) { .hub-grid { grid-template-columns: 1fr; } }
 
   .hub-card { display: flex; flex-direction: column; min-height: 176px; transition: border-color .15s, box-shadow .15s; }
-  .hub-card[hidden], .hub-section[hidden], #hub-search-empty[hidden], #hub-sync-spin[hidden] { display: none !important; }
+  .hub-card[hidden], .hub-section[hidden], #hub-search-empty[hidden] { display: none !important; }
   @media (hover: hover) {
     .hub-card:hover { border-color: var(--color-border-button-hover); box-shadow: var(--shadow-sm); }
   }
   .hub-card-top { display: flex; align-items: center; justify-content: space-between; gap: var(--ant-space-2); margin-bottom: var(--ant-space-3); }
   .hub-card h2 { font: var(--type-headline); margin: 0 0 var(--ant-space-1); padding: 0; border: 0; display: block; }
   .hub-card .hub-desc { color: var(--color-text-secondary); font: var(--type-body); flex: 1; margin-bottom: var(--ant-space-3); }
-  /* 图标底色圆块（按分类着色，不承载在线/离线语义——状态只看 Tag） */
   .hub-ico {
     width: 40px; height: 40px; border-radius: var(--radius-xl); flex: none;
     display: inline-flex; align-items: center; justify-content: center; font-size: 20px;
@@ -41,7 +104,6 @@
   .hub-ico.t-red { background: var(--color-notification-error-background); color: var(--color-status-rose-text); }
   .hub-open-wrap { display: inline-flex; }
   .hub-open-wrap .ant-btn { min-width: 96px; }
-  #hub-sync { display: inline-flex; align-items: center; gap: 8px; }
   .hub-search-input { width: 280px; max-width: 100%; height: 36px; }
   @media (max-width: 768px) {
     .hub-search-input { width: 100%; }
@@ -53,17 +115,57 @@
   <div class="ant-page-header-heading">
     <h1>功能控制台入口</h1>
   </div>
-  <div class="ant-page-header-meta" id="hub-sync">
-    <span class="ant-spin ant-spin-sm ant-spin-spinning ant-spin-inline" id="hub-sync-spin" hidden>{% include "_spin_dots.html" %}</span>
-    <span id="hub-sync-text"></span>
-  </div>
   <div class="ant-page-header-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
     <input type="search" id="hub-search" class="ant-input hub-search-input" aria-label="搜索系统或功能" placeholder="搜索系统或功能（如：车主档案、车辆档案、用户分群）" autocomplete="off">
-    <button type="button" class="ant-btn" id="hub-refresh"><svg class="ai" aria-hidden="true"><use href="#i-reload"/></svg>刷新状态</button>
+    {% if can_request_access %}
+    <a class="ant-btn" href="/access-requests"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>申请系统只读权限</a>
+    {% endif %}
   </div>
 </header>
 
+{% if home_announcements %}
+<section class="ant-card hub-ann-card" id="hub-ann-strip" aria-label="最新公告">
+  <div class="hub-ann-hd">
+    <div class="hub-ann-hd-left">
+      <svg class="ai" aria-hidden="true"><use href="#i-bell"/></svg>
+      <span>最新公告</span>
+    </div>
+    <a class="ant-btn ant-btn-sm" href="/announcements">全部公告</a>
+  </div>
+  <div class="hub-ann-list">
+    {% for ann in home_announcements %}
+    <a class="hub-ann-item" href="/announcements/{{ ann.id }}" data-ann-row="{{ ann.id }}">
+      <span class="hub-ann-dot {{ 'is-read' if ann.is_read }}" aria-label="{{ '已读' if ann.is_read else '未读' }}"></span>
+      {% if ann.is_pinned %}<span class="ant-tag ant-tag-processing">置顶</span>{% endif %}
+      <span class="hub-ann-title">{{ ann.title }}</span>
+      <span class="hub-ann-meta">
+        {% if ann.attachments %}<span><svg class="ai" aria-hidden="true"><use href="#i-file-text"/></svg>{{ ann.attachments|length }}</span>{% endif %}
+        <span>{{ ann.created_at[:10] }}</span>
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 <div id="hub-board"><!--HUB_STREAM--></div>
+
+{% if popup_announcements %}
+<script id="hub-popup-anns-data" type="application/json">{{ popup_announcements|tojson }}</script>
+<div class="hub-pop-mask" id="hub-ann-popup" role="dialog" aria-modal="true" aria-labelledby="hub-pop-title" hidden>
+  <div class="hub-pop-dialog">
+    <div class="hub-pop-hd">
+      <h3 id="hub-pop-title">重要公告</h3>
+      <span class="ant-tag ant-tag-processing" id="hub-pop-idx">1 / {{ popup_announcements|length }}</span>
+    </div>
+    <div class="hub-pop-bd" id="hub-pop-body"></div>
+    <div class="hub-pop-ft">
+      <a class="ant-btn" id="hub-pop-detail" href="/announcements">查看详情与附件</a>
+      <button type="button" class="ant-btn ant-btn-primary" id="hub-pop-ack">已知晓</button>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block footer %}
@@ -72,28 +174,26 @@
 
 {% block tail %}
 <script>
-  const syncText = document.getElementById('hub-sync-text');
-  const syncSpin = document.getElementById('hub-sync-spin');
-  const refreshBtn = document.getElementById('hub-refresh');
-  const searchInput = document.getElementById('hub-search');
-  let inflight = false;
+(function () {
+  var searchInput = document.getElementById('hub-search');
+  var inflight = false;
 
   function applySearchFilter() {
     if (!searchInput) return;
-    const raw = (searchInput.value || '').trim().toLowerCase();
-    const terms = raw ? raw.split(/\s+/).filter(Boolean) : [];
-    const sections = document.querySelectorAll('.hub-section');
-    let visibleTotal = 0;
-    sections.forEach((sec) => {
-      const cards = sec.querySelectorAll('.hub-card[data-id]');
-      let secVisible = 0;
-      cards.forEach((card) => {
-        const hay = [
+    var raw = (searchInput.value || '').trim().toLowerCase();
+    var terms = raw ? raw.split(/\s+/).filter(Boolean) : [];
+    var sections = document.querySelectorAll('.hub-section');
+    var visibleTotal = 0;
+    sections.forEach(function (sec) {
+      var cards = sec.querySelectorAll('.hub-card[data-id]');
+      var secVisible = 0;
+      cards.forEach(function (card) {
+        var hay = [
           (card.querySelector('h2') || {}).textContent || '',
           (card.querySelector('.hub-desc') || {}).textContent || '',
           card.getAttribute('data-keywords') || ''
         ].join(' ').toLowerCase();
-        const hit = terms.length === 0 || terms.every((t) => hay.indexOf(t) >= 0);
+        var hit = terms.length === 0 || terms.every(function (t) { return hay.indexOf(t) >= 0; });
         card.hidden = !hit;
         if (hit) {
           secVisible += 1;
@@ -101,68 +201,117 @@
         }
       });
       sec.hidden = (cards.length > 0 && secVisible === 0);
-      const badge = sec.querySelector('.hub-section-count');
+      var badge = sec.querySelector('.hub-section-count');
       if (badge) badge.textContent = String(secVisible);
     });
-    const emptyEl = document.getElementById('hub-search-empty');
+    var emptyEl = document.getElementById('hub-search-empty');
     if (emptyEl) emptyEl.hidden = !(terms.length > 0 && visibleTotal === 0);
   }
 
   if (searchInput) searchInput.addEventListener('input', applySearchFilter);
 
-  function setSyncing(on) {
-    if (syncSpin) syncSpin.hidden = !on;
-    if (syncText) syncText.textContent = on ? '正在刷新服务状态…' : '';
-  }
-
   function applyStatus(d) {
-    const seen = new Set((d.services || []).map((s) => s.id));
-    (d.services || []).forEach((s) => {
-      const card = document.querySelector(`.card[data-id="${s.id}"]`);
+    var seen = new Set((d.services || []).map(function (s) { return s.id; }));
+    (d.services || []).forEach(function (s) {
+      var card = document.querySelector('.card[data-id="' + s.id + '"]');
       if (!card) return;
-      const badge = card.querySelector('[data-role="badge"]');
-      const wrap = card.querySelector('[data-role="open-wrap"]');
-      const btn = card.querySelector('[data-role="open"]');
+      var badge = card.querySelector('[data-role="badge"]');
+      var wrap = card.querySelector('[data-role="open-wrap"]');
+      var btn = card.querySelector('[data-role="open"]');
       if (badge) {
         badge.textContent = s.online ? '在线' : '离线';
         badge.className = 'ant-tag ' + (s.online ? 'ant-tag-success' : 'ant-tag-error');
       }
       if (btn) {
-        if (s.online) { btn.removeAttribute('disabled'); btn.removeAttribute('aria-disabled'); if (wrap) wrap.removeAttribute('title'); }
-        else { btn.setAttribute('disabled', ''); btn.setAttribute('aria-disabled', 'true'); if (wrap) wrap.title = '服务离线：暂时无法打开，恢复后自动可用'; }
+        if (s.online) {
+          btn.removeAttribute('disabled');
+          btn.removeAttribute('aria-disabled');
+          if (wrap) wrap.removeAttribute('title');
+        } else {
+          btn.setAttribute('disabled', '');
+          btn.setAttribute('aria-disabled', 'true');
+          if (wrap) wrap.title = '服务离线：暂时无法打开，恢复后自动可用';
+        }
       }
     });
-    document.querySelectorAll('.card[data-id]').forEach((card) => {
+    document.querySelectorAll('.card[data-id]').forEach(function (card) {
       if (!seen.has(card.getAttribute('data-id'))) {
-        const badge = card.querySelector('[data-role="badge"]');
+        var badge = card.querySelector('[data-role="badge"]');
         if (badge) { badge.textContent = '检测中'; badge.className = 'ant-tag'; }
       }
     });
   }
 
-  async function refresh(manual) {
+  async function pollStatus() {
     if (inflight) return;
     inflight = true;
-    setSyncing(true);
-    if (manual && window.AntFeedback) AntFeedback.button.loading(refreshBtn, true);
     try {
-      const r = await fetch('/api/status', { credentials: 'same-origin' });
-      if (!r.ok) throw new Error(String(r.status));
-      applyStatus(await r.json());
-      if (window.AntFeedback) {
-        if (manual) AntFeedback.message.success('服务状态已更新', 3000, 'hub-status');
-        else AntFeedback.message.close('hub-status');
-      }
-    } catch (e) {
-      if (window.AntFeedback) AntFeedback.message.error('服务状态刷新失败，请稍后重试', 4000, 'hub-status');
+      var r = await fetch('/status.json', { credentials: 'same-origin' });
+      if (r.ok) applyStatus(await r.json());
+    } catch (_) {
+      /* 静默后台探活，不打断用户操作 */
     } finally {
       inflight = false;
-      setSyncing(false);
-      if (manual && window.AntFeedback) AntFeedback.button.loading(refreshBtn, false);
     }
   }
+  setInterval(pollStatus, 10000);
 
-  if (refreshBtn) refreshBtn.addEventListener('click', function () { refresh(true); });
-  setInterval(function () { refresh(false); }, 10000);
+  /* ---- 首页必读公告自动弹窗 ---- */
+  var popDataEl = document.getElementById('hub-popup-anns-data');
+  var popMask = document.getElementById('hub-ann-popup');
+  if (popDataEl && popMask) {
+    var popList = [];
+    try { popList = JSON.parse(popDataEl.textContent || '[]') || []; } catch (_) {}
+    var popIdx = 0;
+    var popTitle = document.getElementById('hub-pop-title');
+    var popCount = document.getElementById('hub-pop-idx');
+    var popBody = document.getElementById('hub-pop-body');
+    var popDetail = document.getElementById('hub-pop-detail');
+    var popAck = document.getElementById('hub-pop-ack');
+
+    function renderPop() {
+      if (popIdx >= popList.length) {
+        popMask.hidden = true;
+        document.body.style.overflow = '';
+        return;
+      }
+      var item = popList[popIdx];
+      if (popTitle) popTitle.textContent = item.title || '重要公告';
+      if (popCount) popCount.textContent = (popIdx + 1) + ' / ' + popList.length;
+      if (popBody) popBody.innerHTML = item.content_html || '';
+      if (popDetail) popDetail.href = '/announcements/' + item.id;
+      popMask.hidden = false;
+      document.body.style.overflow = 'hidden';
+    }
+
+    if (popAck) {
+      popAck.addEventListener('click', async function () {
+        var item = popList[popIdx];
+        if (!item) return;
+        popAck.disabled = true;
+        try {
+          var r = await fetch('/announcements/' + item.id + '/read', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json' }
+          });
+          var res = await r.json();
+          var rowEl = document.querySelector('[data-ann-row="' + item.id + '"] .hub-ann-dot');
+          if (rowEl) rowEl.classList.add('is-read');
+          var navBadge = document.getElementById('nav-ann-badge');
+          if (navBadge && typeof res.unread_count === 'number') {
+            if (res.unread_count <= 0) navBadge.remove();
+            else navBadge.textContent = String(res.unread_count);
+          }
+        } catch (_) {}
+        popAck.disabled = false;
+        popIdx += 1;
+        renderPop();
+      });
+    }
+
+    if (popList.length) renderPop();
+  }
+})();
 </script>
 {% endblock %}

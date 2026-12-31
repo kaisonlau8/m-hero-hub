@@ -1,4 +1,4 @@
-{% if late_err %}<div class="ant-alert ant-alert-error ant-mb-4" id="flash-late"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ late_err }}</div></div>{% endif %}
+{% if late_err %}<div class="ant-alert ant-alert-error ant-alert-toast-auto" id="flash-late"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ late_err }}</div></div>{% endif %}
 
 {% if confirm %}
 <div class="ant-card ant-alert ant-alert-warning ant-mb-4" id="confirm-box">
@@ -81,7 +81,7 @@
               {% if tpl.locked %}
               <span class="ant-tag ant-tag-processing">全部系统</span>
               {% else %}
-              <form id="tpl-form-{{ tpl.role }}" method="post" action="/admin/accounts/template" style="display:inline;margin:0">
+              <form id="tpl-form-{{ tpl.role }}" class="js-tpl-form" data-feedback-off method="post" action="/admin/accounts/template" style="display:inline;margin:0">
                 <input type="hidden" name="role" value="{{ tpl.role }}">
                 <button type="submit" class="ant-btn ant-btn-sm"><svg class="ai" aria-hidden="true"><use href="#i-save"/></svg>保存</button>
               </form>
@@ -212,12 +212,14 @@
                 <button type="button" class="ant-btn ant-btn-sm js-reset-pw" data-user="{{ r.name }}" data-display="{{ r.display_label }}">
                   <svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置密码
                 </button>
-                <form method="post" action="/admin/accounts/prepare">
-                  <input type="hidden" name="action" value="set_disabled">
-                  <input type="hidden" name="name" value="{{ r.name }}">
-                  <input type="hidden" name="disabled" value="{{ '' if r.disabled else '1' }}">
-                  <button class="ant-btn ant-btn-sm {{ '' if r.disabled else 'ant-btn-danger' }}" type="submit" {% if r.name == actor and not r.disabled %}disabled title="不能停用自己"{% endif %}>{{ '启用' if r.disabled else '停用' }}</button>
-                </form>
+                <button
+                  type="button"
+                  class="ant-btn ant-btn-sm js-toggle-disabled {{ '' if r.disabled else 'ant-btn-danger' }}"
+                  data-user="{{ r.name }}"
+                  data-display="{{ r.display_label }}"
+                  data-next-disabled="{{ '0' if r.disabled else '1' }}"
+                  {% if r.name == actor and not r.disabled %}disabled title="不能停用自己"{% endif %}
+                >{{ '启用' if r.disabled else '停用' }}</button>
               </div>
             </td>
           </tr>
@@ -261,7 +263,7 @@
       <h3 id="hub-edit-title">编辑账号权限</h3>
       <button type="button" class="rbac-modal-close" data-rbac-close aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <form method="post" action="/admin/accounts/binding" id="hub-edit-form">
+    <form method="post" action="/admin/accounts/binding" id="hub-edit-form" data-feedback-off>
       <input type="hidden" name="name" id="edit-acct-name" value="">
       <div class="rbac-modal-bd">
         <div class="rbac-field">
@@ -375,7 +377,7 @@
       <h3 id="hub-create-title">新建账号</h3>
       <button type="button" class="rbac-modal-close" data-rbac-close aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <form method="post" action="/admin/accounts/prepare" autocomplete="off" id="create-form">
+    <form method="post" action="/admin/accounts/prepare" autocomplete="off" id="create-form" data-feedback-off>
       <input type="hidden" name="action" value="create">
       <div class="rbac-modal-bd">
         <div class="rbac-grid-2">
@@ -460,7 +462,7 @@
       <h3 id="hub-reset-title">重置密码</h3>
       <button type="button" class="rbac-modal-close" data-rbac-close aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <form method="post" action="/admin/accounts/prepare" autocomplete="off" id="hub-reset-form">
+    <form method="post" action="/admin/accounts/prepare" autocomplete="off" id="hub-reset-form" data-feedback-off>
       <input type="hidden" name="action" value="reset_password">
       <input type="hidden" name="name" id="reset-acct-name" value="">
       <div class="rbac-modal-bd">
@@ -795,5 +797,319 @@
       openModal(createModal);
     });
   }
+
+  // ---- AJAX 原地更新（零刷新、零滚动跳动 + MheroFeedback 浮层反馈） ----
+  function notifyFeedback(msg, type) {
+    if (window.MheroFeedback && typeof MheroFeedback.toast === 'function') {
+      MheroFeedback.toast(msg, type || 'success');
+    } else if (window.AntFeedback && AntFeedback.message) {
+      (AntFeedback.message[type || 'success'] || AntFeedback.message.info)(msg);
+    }
+  }
+
+  function roleTagClass(level) {
+    if (level === 'admin') return 'ant-tag ant-tag-processing';
+    if (level === 'supervisor') return 'ant-tag ant-tag-success';
+    if (level === 'store') return 'ant-tag ant-tag-warning';
+    return 'ant-tag';
+  }
+
+  function renderAccountRow(acct) {
+    if (!acct || !acct.name) return;
+    boot.accounts[acct.name] = acct;
+    var tbody = document.querySelector('#acct-table tbody');
+    if (!tbody) return;
+    var tr = tbody.querySelector('tr[data-user="' + CSS.escape(acct.name) + '"]');
+    var created = false;
+    if (!tr) {
+      tr = document.createElement('tr');
+      tr.setAttribute('data-user', acct.name);
+      for (var i = 0; i < 6; i++) tr.appendChild(document.createElement('td'));
+      tbody.appendChild(tr);
+      created = true;
+    }
+    tr.setAttribute('data-display', acct.display || '');
+    tr.setAttribute('data-role', acct.level || 'user');
+    tr.setAttribute('data-regions', (acct.effective_regions || []).join(','));
+    tr.setAttribute('data-stores', [].concat(acct.store_codes || [], acct.store_names || []).join(' '));
+    tr.setAttribute('data-status', acct.disabled ? 'disabled' : 'active');
+
+    var tds = tr.querySelectorAll('td');
+    // 0) 姓名
+    tds[0].setAttribute('data-label', '姓名');
+    tds[0].className = 'acct-name-cell';
+    tds[0].innerHTML = '';
+    var st = document.createElement('strong');
+    st.textContent = acct.display || '未命名账号';
+    tds[0].appendChild(st);
+    if (!acct.is_phone && acct.name && acct.name !== acct.display) {
+      tds[0].appendChild(document.createElement('br'));
+      var mu = document.createElement('span');
+      mu.className = 'muted';
+      mu.textContent = acct.name;
+      tds[0].appendChild(mu);
+    }
+    if (acct.need_update_password) {
+      tds[0].appendChild(document.createElement('br'));
+      var pwTag = document.createElement('span');
+      pwTag.className = 'ant-tag ant-tag-warning';
+      pwTag.textContent = '首次登录需改密';
+      tds[0].appendChild(pwTag);
+    }
+    // 1) 角色群体
+    tds[1].setAttribute('data-label', '角色群体');
+    tds[1].innerHTML = '';
+    var rTag = document.createElement('span');
+    rTag.className = roleTagClass(acct.level);
+    rTag.textContent = acct.level_label || (boot.roleLabels && boot.roleLabels[acct.level]) || acct.level;
+    tds[1].appendChild(rTag);
+    // 2) 数据与写入范围
+    tds[2].setAttribute('data-label', '数据与写入范围');
+    tds[2].className = 'acct-scope-cell';
+    tds[2].innerHTML = '';
+    var scTag = document.createElement('span');
+    scTag.className = 'ant-tag' + (acct.scope_tone && acct.scope_tone !== 'default' ? (' ant-tag-' + acct.scope_tone) : '');
+    scTag.title = acct.scope_title || '';
+    scTag.textContent = acct.scope_label || '';
+    tds[2].appendChild(scTag);
+    // 3) 生效系统
+    tds[3].setAttribute('data-label', '生效系统');
+    tds[3].className = 'acct-apps-cell';
+    tds[3].innerHTML = '';
+    var pills = document.createElement('div');
+    pills.className = 'acct-app-pills';
+    if (acct.level === 'admin') {
+      var allTag = document.createElement('span');
+      allTag.className = 'ant-tag ant-tag-processing';
+      allTag.textContent = '全部系统（' + (acct.effective_app_labels ? acct.effective_app_labels.length : 9) + '）';
+      pills.appendChild(allTag);
+    } else {
+      var labels = acct.effective_app_labels || [];
+      if (!labels.length) {
+        var none = document.createElement('span');
+        none.className = 'muted';
+        none.textContent = '未开通';
+        pills.appendChild(none);
+      } else {
+        labels.forEach(function (lbl) {
+          var t = document.createElement('span');
+          t.className = 'ant-tag';
+          t.textContent = lbl;
+          pills.appendChild(t);
+        });
+      }
+      if (acct.use_template_apps === false) {
+        var ct = document.createElement('span');
+        ct.className = 'ant-tag ant-tag-warning';
+        ct.textContent = '自定义';
+        pills.appendChild(ct);
+      }
+      (acct.app_role_tags || []).forEach(function (txt) {
+        var art = document.createElement('span');
+        art.className = 'ant-tag ant-tag-warning';
+        art.textContent = txt;
+        pills.appendChild(art);
+      });
+    }
+    tds[3].appendChild(pills);
+    // 4) 状态
+    tds[4].setAttribute('data-label', '状态');
+    tds[4].innerHTML = '';
+    var stTag = document.createElement('span');
+    stTag.className = acct.disabled ? 'ant-tag ant-tag-error' : 'ant-tag ant-tag-success';
+    stTag.textContent = acct.disabled ? '已停用' : '正常';
+    tds[4].appendChild(stTag);
+    // 5) 操作
+    if (created) {
+      tds[5].setAttribute('data-label', '操作');
+      tds[5].className = 'acct-ops';
+      tds[5].innerHTML = '<div class="acct-ops-wrap">' +
+        '<button type="button" class="ant-btn ant-btn-sm ant-btn-primary js-edit-acct"><svg class="ai" aria-hidden="true"><use href="#i-edit"/></svg>编辑权限</button>' +
+        '<button type="button" class="ant-btn ant-btn-sm js-reset-pw"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>重置密码</button>' +
+        '<button type="button" class="ant-btn ant-btn-sm js-toggle-disabled"></button></div>';
+      tds[5].querySelector('.js-edit-acct').setAttribute('data-user', acct.name);
+      var rpw = tds[5].querySelector('.js-reset-pw');
+      rpw.setAttribute('data-user', acct.name);
+      rpw.setAttribute('data-display', acct.display || '');
+    }
+    var togBtn = tds[5].querySelector('.js-toggle-disabled');
+    if (togBtn) {
+      togBtn.setAttribute('data-user', acct.name);
+      togBtn.setAttribute('data-display', acct.display || '');
+      togBtn.setAttribute('data-next-disabled', acct.disabled ? '0' : '1');
+      togBtn.textContent = acct.disabled ? '启用' : '停用';
+      togBtn.className = 'ant-btn ant-btn-sm js-toggle-disabled ' + (acct.disabled ? '' : 'ant-btn-danger');
+      togBtn.disabled = Boolean(acct.is_self && !acct.disabled);
+    }
+    applyAcctFilters();
+  }
+
+  // 1) 停用 / 启用：确认弹窗 + AJAX 原地刷新，绝不滚动跳动
+  document.addEventListener('click', async function (e) {
+    var tog = e.target.closest('.js-toggle-disabled');
+    if (!tog || tog.disabled) return;
+    var uname = tog.getAttribute('data-user') || '';
+    var disp = tog.getAttribute('data-display') || '指定账号';
+    var nextDis = tog.getAttribute('data-next-disabled') === '1';
+    var verb = nextDis ? '停用' : '启用';
+    var ok = true;
+    if (window.MheroFeedback && typeof MheroFeedback.confirm === 'function') {
+      ok = await MheroFeedback.confirm({
+        title: verb + '账号确认',
+        content: nextDis
+          ? ('确认停用账号「' + disp + '」？停用后对方当前登录将立即失效，无法访问任何系统。')
+          : ('确认重新启用账号「' + disp + '」？启用后对方即可通过飞书验证码重新登录。'),
+        type: nextDis ? 'error' : 'info',
+        okText: '确认' + verb,
+        danger: nextDis
+      });
+    }
+    if (!ok) return;
+    var prevScroll = window.scrollY;
+    tog.disabled = true;
+    try {
+      var resp = await fetch('/admin/accounts/toggle-disabled', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ name: uname, disabled: nextDis ? '1' : '0' })
+      });
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || '操作失败');
+      if (data.account) renderAccountRow(data.account);
+      notifyFeedback(data.message || ('已' + verb + '账号「' + disp + '」'), 'success');
+      window.scrollTo({ top: prevScroll, behavior: 'instant' });
+    } catch (err) {
+      tog.disabled = false;
+      notifyFeedback(err.message || '操作失败', 'error');
+    }
+  });
+
+  // 2) 保存五类用户群体权限模板：AJAX 原地更新
+  document.querySelectorAll('.js-tpl-form').forEach(function (form) {
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var btn = form.querySelector('button[type="submit"]');
+      var roleInp = form.querySelector('input[name="role"]');
+      var role = roleInp ? roleInp.value : '';
+      var apps = [];
+      document.querySelectorAll('input[type="checkbox"][form="' + form.id + '"]:checked').forEach(function (cb) {
+        apps.push(cb.value);
+      });
+      var prevScroll = window.scrollY;
+      if (btn) btn.disabled = true;
+      try {
+        var resp = await fetch('/admin/accounts/template', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({ role: role, apps: apps })
+        });
+        var data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
+        boot.templates[role] = data.apps || apps;
+        // 同步刷新页面上所有跟随该角色模板的账号行
+        Object.keys(boot.accounts || {}).forEach(function (u) {
+          var a = boot.accounts[u];
+          if (a && a.level === role && a.use_template_apps !== false) {
+            a.effective_apps = data.apps || apps;
+            a.effective_app_labels = data.app_labels || apps.map(function (id) { return (boot.appLabels && boot.appLabels[id]) || id; });
+            renderAccountRow(a);
+          }
+        });
+        notifyFeedback(data.message || '权限模板已更新', 'success');
+        window.scrollTo({ top: prevScroll, behavior: 'instant' });
+      } catch (err) {
+        notifyFeedback(err.message || '保存失败', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  });
+
+  // 3) 编辑权限表单：AJAX 保存并原地刷新该行
+  var editForm = document.getElementById('hub-edit-form');
+  if (editForm) {
+    editForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var btn = editForm.querySelector('button[type="submit"]');
+      var prevScroll = window.scrollY;
+      if (btn) btn.disabled = true;
+      try {
+        var resp = await fetch('/admin/accounts/binding', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: new FormData(editForm)
+        });
+        var data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || '保存失败');
+        closeModal(editModal);
+        if (data.account) renderAccountRow(data.account);
+        notifyFeedback(data.message || '账号权限已更新', 'success');
+        window.scrollTo({ top: prevScroll, behavior: 'instant' });
+      } catch (err) {
+        notifyFeedback(err.message || '保存失败', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
+  // 4) 新建账号 / 重置密码：两步确认弹窗 + AJAX 原地刷新
+  function wirePreparedModalForm(formId, modalEl) {
+    var form = document.getElementById(formId);
+    if (!form) return;
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+      var btn = form.querySelector('button[type="submit"]');
+      var prevScroll = window.scrollY;
+      if (btn) btn.disabled = true;
+      try {
+        var fd = new FormData(form);
+        var prepResp = await fetch('/admin/accounts/prepare', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: fd
+        });
+        var prep = await prepResp.json();
+        if (!prepResp.ok || !prep.ok) throw new Error(prep.error || '校验失败');
+        var conf = prep.confirm || {};
+        var agreed = true;
+        if (window.MheroFeedback && typeof MheroFeedback.confirm === 'function') {
+          agreed = await MheroFeedback.confirm({
+            title: '请确认：' + (conf.title || '账号操作'),
+            content: conf.summary || '确认执行该账号操作？',
+            type: 'warning',
+            okText: '确认执行'
+          });
+        }
+        if (!agreed) return;
+        var execFd = new FormData(form);
+        execFd.set('token', conf.token || '');
+        var execResp = await fetch('/admin/accounts/execute', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: execFd
+        });
+        var res = await execResp.json();
+        if (!execResp.ok || !res.ok) throw new Error(res.error || '执行失败');
+        closeModal(modalEl);
+        form.reset();
+        if (res.account) renderAccountRow(res.account);
+        notifyFeedback(res.message || '操作已完成', 'success');
+        window.scrollTo({ top: prevScroll, behavior: 'instant' });
+      } catch (err) {
+        notifyFeedback(err.message || '操作失败', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+  wirePreparedModalForm('create-form', createModal);
+  wirePreparedModalForm('hub-reset-form', document.getElementById('hub-reset-modal'));
 })();
 </script>

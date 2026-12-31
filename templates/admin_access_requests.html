@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block title %}权限审批 · 猛士售后智能管理{% endblock %}
+{% block page_id %}admin-access-requests{% endblock %}
+{% block spin_tip %}正在加载审批列表…{% endblock %}
+{% block body %}
+<style>
+  .aar-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .aar-tabs a.is-cur { background: var(--color-pill-tab-blue-selected-background); color: var(--color-button-ghost-foreground); border-color: var(--ant-primary); font-weight: 600; }
+  .aar-ops { display: inline-flex; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+  .aar-modal-mask {
+    position: fixed; inset: 0; z-index: 1150;
+    background: var(--color-overlay, rgba(15, 23, 42, .45));
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .aar-modal-mask[hidden] { display: none !important; }
+  .aar-modal-box {
+    width: min(500px, 100%); max-height: 90vh;
+    background: var(--ant-color-bg-container, #fff);
+    border: 1px solid var(--ant-color-split);
+    border-radius: 18px; box-shadow: var(--shadow-lg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .aar-modal-hd {
+    padding: 18px 24px; border-bottom: 1px solid var(--ant-color-split);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .aar-modal-hd h3 { margin: 0; font-size: 17px; font-weight: 600; }
+  .aar-modal-bd { padding: 24px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .aar-modal-ft {
+    padding: 16px 24px; border-top: 1px solid var(--ant-color-split);
+    background: var(--color-background-secondary-default);
+    display: flex; justify-content: flex-end; gap: 10px;
+  }
+</style>
+
+<header class="ant-page-header" data-ds-back="/admin/accounts" data-ds-back-label="权限与账号管理">
+  <div class="ant-page-header-heading">
+    <h1>权限申请审批工作台</h1>
+  </div>
+  <div class="ant-page-header-actions">
+    <a class="ant-btn" href="/admin/accounts"><svg class="ai" aria-hidden="true"><use href="#i-team"/></svg>权限与账号管理</a>
+  </div>
+</header>
+
+<div class="aar-tabs" role="tablist" aria-label="审批状态筛选">
+  <a class="ant-btn {{ 'is-cur' if not status_filter }}" href="/admin/access-requests">全部</a>
+  <a class="ant-btn {{ 'is-cur' if status_filter == 'pending' }}" href="/admin/access-requests?status=pending">待审批 <span class="hub-badge" id="aar-pending-count" style="margin-left:4px">{{ pending_count }}</span></a>
+  <a class="ant-btn {{ 'is-cur' if status_filter == 'approved' }}" href="/admin/access-requests?status=approved">已通过</a>
+  <a class="ant-btn {{ 'is-cur' if status_filter == 'rejected' }}" href="/admin/access-requests?status=rejected">已驳回</a>
+</div>
+
+<section class="ant-card ant-mb-4">
+  <div class="ant-card-body">
+    <div class="tw ant-table-wrap ant-table-wrap-cards">
+      <table class="ant-table ant-table-cards" id="aar-table" data-ds-primary>
+        <thead>
+          <tr>
+            <th data-card-title>申请人</th>
+            <th>当前群体</th>
+            <th>申请系统（仅只读）</th>
+            <th>申请理由</th>
+            <th>提交时间</th>
+            <th>状态</th>
+            <th>操作 / 审批结果</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in requests_list %}
+          <tr data-req-id="{{ r.id }}">
+            <td data-label="申请人"><strong>{{ r.applicant_name }}</strong></td>
+            <td data-label="当前群体"><span class="ant-tag">{{ r.applicant_role_label }}</span></td>
+            <td data-label="申请系统（仅只读）">
+              <div style="display:flex;flex-wrap:wrap;gap:4px">
+                {% for lbl in r.requested_app_labels %}<span class="ant-tag ant-tag-processing">{{ lbl }}</span>{% endfor %}
+              </div>
+            </td>
+            <td data-label="申请理由" style="max-width:280px;word-break:break-word">{{ r.reason or '—' }}</td>
+            <td data-label="提交时间" style="white-space:nowrap">{{ r.created_at }}</td>
+            <td data-label="状态" class="aar-status-cell">
+              <span class="ant-tag {{ 'ant-tag-success' if r.status == 'approved' else ('ant-tag-error' if r.status == 'rejected' else 'ant-tag-warning') }}">{{ r.status_label }}</span>
+            </td>
+            <td data-label="操作 / 审批结果" class="aar-act-cell">
+              {% if r.status == 'pending' %}
+              <div class="aar-ops">
+                <button type="button" class="ant-btn ant-btn-sm ant-btn-primary js-aar-review" data-id="{{ r.id }}" data-decision="approve" data-name="{{ r.applicant_name }}" data-apps="{{ r.requested_app_labels|join('、') }}">同意</button>
+                <button type="button" class="ant-btn ant-btn-sm ant-btn-danger js-aar-review" data-id="{{ r.id }}" data-decision="reject" data-name="{{ r.applicant_name }}" data-apps="{{ r.requested_app_labels|join('、') }}">驳回</button>
+              </div>
+              {% else %}
+              <div style="font-size:13px"><strong>{{ r.reviewer_name }}</strong> · <span style="color:#475569">{{ r.reviewed_at }}</span></div>
+              {% if r.review_note %}<div style="font-size:12.5px;color:#475569;margin-top:2px">{{ r.review_note }}</div>{% endif %}
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7" style="text-align:center;color:#475569;padding:28px 0">暂无符合条件的权限申请记录</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="aar-modal-mask" id="aar-review-modal" role="dialog" aria-modal="true" aria-labelledby="aar-m-title" hidden>
+  <div class="aar-modal-box">
+    <div class="aar-modal-hd">
+      <h3 id="aar-m-title">审批确认</h3>
+      <button type="button" class="ds-close" id="aar-m-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="aar-modal-bd">
+      <div id="aar-m-summary" style="font-size:14px;line-height:1.6;color:var(--color-text-primary)"></div>
+      <div>
+        <label for="aar-m-note" style="display:block;font-size:13px;font-weight:600;margin-bottom:6px">审批说明（选填）</label>
+        <textarea id="aar-m-note" class="ant-input" style="width:100%;min-height:80px;padding:10px 12px;box-sizing:border-box" maxlength="500" placeholder="可填写审批意见或驳回原因，将同步推送给申请人"></textarea>
+      </div>
+    </div>
+    <div class="aar-modal-ft">
+      <button type="button" class="ant-btn" id="aar-m-cancel">取消</button>
+      <button type="button" class="ant-btn ant-btn-primary" id="aar-m-ok">确认</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block tail %}
+<script>
+(function () {
+  var modal = document.getElementById('aar-review-modal');
+  var titleEl = document.getElementById('aar-m-title');
+  var sumEl = document.getElementById('aar-m-summary');
+  var noteEl = document.getElementById('aar-m-note');
+  var okBtn = document.getElementById('aar-m-ok');
+  var curReqId = '';
+  var curDecision = '';
+
+  function closeModal() {
+    if (!modal) return;
+    modal.hidden = true;
+    document.body.style.overflow = '';
+  }
+  ['aar-m-close', 'aar-m-cancel'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('click', closeModal);
+  });
+  if (modal) {
+    modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && modal && !modal.hidden) closeModal();
+  });
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('.js-aar-review');
+    if (!btn) return;
+    curReqId = btn.getAttribute('data-id') || '';
+    curDecision = btn.getAttribute('data-decision') || '';
+    var name = btn.getAttribute('data-name') || '申请人';
+    var apps = btn.getAttribute('data-apps') || '';
+    if (titleEl) titleEl.textContent = curDecision === 'approve' ? '同意只读权限申请' : '驳回权限申请';
+    if (sumEl) {
+      sumEl.textContent = curDecision === 'approve'
+        ? ('确认为「' + name + '」叠加开通「' + apps + '」的只读访问权限？审批通过后立即生效，绝不授予写权限。')
+        : ('确认驳回「' + name + '」对「' + apps + '」的只读访问申请？');
+    }
+    if (noteEl) noteEl.value = '';
+    if (okBtn) {
+      okBtn.textContent = curDecision === 'approve' ? '确认同意' : '确认驳回';
+      okBtn.className = 'ant-btn ' + (curDecision === 'approve' ? 'ant-btn-primary' : 'ant-btn-primary ant-btn-dangerous');
+    }
+    if (modal) {
+      modal.hidden = false;
+      document.body.style.overflow = 'hidden';
+    }
+  });
+
+  if (okBtn) {
+    okBtn.addEventListener('click', async function () {
+      if (!curReqId || !curDecision) return;
+      var prevScroll = window.scrollY;
+      okBtn.disabled = true;
+      try {
+        var r = await fetch('/admin/access-requests/' + curReqId + '/review', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ decision: curDecision, note: noteEl ? noteEl.value.trim() : '' })
+        });
+        var data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.error || '审批失败');
+        closeModal();
+        var tr = document.querySelector('#aar-table tr[data-req-id="' + curReqId + '"]');
+        var req = data.request;
+        if (tr && req) {
+          var stCell = tr.querySelector('.aar-status-cell');
+          if (stCell) {
+            stCell.innerHTML = '';
+            var tag = document.createElement('span');
+            tag.className = 'ant-tag ' + (req.status === 'approved' ? 'ant-tag-success' : 'ant-tag-error');
+            tag.textContent = req.status_label || '';
+            stCell.appendChild(tag);
+          }
+          var actCell = tr.querySelector('.aar-act-cell');
+          if (actCell) {
+            actCell.innerHTML = '';
+            var line1 = document.createElement('div');
+            line1.style.fontSize = '13px';
+            var strong = document.createElement('strong');
+            strong.textContent = req.reviewer_name || '超级管理员';
+            var ts = document.createElement('span');
+            ts.style.color = '#475569';
+            ts.textContent = ' · ' + (req.reviewed_at || '');
+            line1.appendChild(strong);
+            line1.appendChild(ts);
+            actCell.appendChild(line1);
+            if (req.review_note) {
+              var line2 = document.createElement('div');
+              line2.style.cssText = 'font-size:12.5px;color:#475569;margin-top:2px';
+              line2.textContent = req.review_note;
+              actCell.appendChild(line2);
+            }
+          }
+        }
+        var pCnt = document.getElementById('aar-pending-count');
+        if (pCnt && typeof data.pending_count === 'number') pCnt.textContent = String(data.pending_count);
+        var navBadge = document.getElementById('nav-access-badge');
+        if (navBadge && typeof data.pending_count === 'number') {
+          if (data.pending_count <= 0) navBadge.remove();
+          else navBadge.textContent = String(data.pending_count);
+        }
+        if (window.MheroFeedback && MheroFeedback.toast) MheroFeedback.toast(data.message || '审批已完成', 'success');
+        window.scrollTo({ top: prevScroll, behavior: 'instant' });
+      } catch (err) {
+        if (window.MheroFeedback && MheroFeedback.toast) MheroFeedback.toast(err.message || '审批失败', 'error');
+      } finally {
+        okBtn.disabled = false;
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}

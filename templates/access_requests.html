@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block title %}权限申请 · 猛士售后智能管理{% endblock %}
+{% block page_id %}access-requests{% endblock %}
+{% block spin_tip %}正在加载权限申请…{% endblock %}
+{% block body %}
+<style>
+  .ar-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 960px) { .ar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .ar-grid { grid-template-columns: 1fr; } }
+  .ar-app-card {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 14px 16px; border: 1px solid var(--ant-color-border);
+    border-radius: 12px; background: var(--ant-color-bg-container);
+    cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease;
+    user-select: none;
+  }
+  .ar-app-card:has(input:checked) {
+    border-color: var(--ant-primary, #1677ff);
+    background: var(--color-pill-tab-blue-selected-background, #eff6ff);
+  }
+  .ar-app-card input[type="checkbox"] {
+    width: 17px; height: 17px; margin: 2px 0 0; flex: none; accent-color: var(--ant-primary, #1677ff);
+  }
+  .ar-app-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .ar-app-title { font-weight: 600; font-size: 14.5px; color: var(--color-text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ar-app-desc { font-size: 12.5px; color: var(--color-text-secondary); line-height: 1.45; }
+  .ar-owned-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .ar-reason { width: 100%; min-height: 88px; padding: 10px 12px; resize: vertical; box-sizing: border-box; }
+  .ar-submit-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+  .ar-readonly-note { font-size: 13px; color: #475569; }
+</style>
+
+<header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页">
+  <div class="ant-page-header-heading">
+    <h1>系统只读权限申请</h1>
+  </div>
+  {% if is_global_admin %}
+  <div class="ant-page-header-actions">
+    <a class="ant-btn ant-btn-primary" href="/admin/access-requests"><svg class="ai" aria-hidden="true"><use href="#i-audit"/></svg>前往审批工作台</a>
+  </div>
+  {% endif %}
+</header>
+
+<section class="ant-card ant-mb-4">
+  <div class="ant-card-head">
+    <h2 class="ant-card-head-title">选择需要申请只读访问的系统</h2>
+    <span class="ant-tag ant-tag-processing">当前群体：{{ user_role_label }}</span>
+  </div>
+  <div class="ant-card-body">
+    <div class="ar-owned-bar">
+      <span style="font-size:13px;color:#475569;font-weight:600">已开通系统：</span>
+      {% for lbl in owned_labels %}
+      <span class="ant-tag ant-tag-success">{{ lbl }}</span>
+      {% else %}
+      <span class="ant-tag">暂无已开通业务系统</span>
+      {% endfor %}
+    </div>
+
+    {% if is_global_admin %}
+    <div class="ant-empty" style="padding:20px 0">
+      <div class="ant-empty-title">您当前已是超级管理员，已拥有全平台全部系统权限</div>
+    </div>
+    {% elif not available_apps %}
+    <div class="ant-empty" style="padding:20px 0">
+      <div class="ant-empty-title">您已开通全部可申请的业务系统</div>
+    </div>
+    {% else %}
+    <form id="ar-submit-form" data-feedback-off novalidate>
+      <div class="ar-grid">
+        {% for app_item in available_apps %}
+        <label class="ar-app-card">
+          <input type="checkbox" name="apps" value="{{ app_item.id }}">
+          <div class="ar-app-info">
+            <div class="ar-app-title">
+              <span>{{ app_item.name }}</span>
+              <span class="ant-tag">只读</span>
+              {% if app_item.id in pending_apps %}
+              <span class="ant-tag ant-tag-warning">审批中</span>
+              {% endif %}
+            </div>
+            <div class="ar-app-desc">{{ app_item.desc }}</div>
+          </div>
+        </label>
+        {% endfor %}
+      </div>
+
+      <div class="ant-form-item" style="margin-bottom:0">
+        <label class="ant-form-item-label" for="ar-reason">申请理由 *</label>
+        <textarea id="ar-reason" name="reason" class="ant-input ar-reason" maxlength="500" placeholder="请说明需要查看的系统数据与工作用途（审批通过后仅开放只读浏览权限）" required></textarea>
+      </div>
+
+      <div class="ar-submit-bar">
+        <span class="ar-readonly-note">本入口仅限申请只读访问权限，审批通过后无需重新登录立即生效。</span>
+        <button type="submit" class="ant-btn ant-btn-primary" id="ar-submit-btn"><svg class="ai" aria-hidden="true"><use href="#i-check"/></svg>提交申请</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+</section>
+
+<section class="ant-card ant-mb-4">
+  <div class="ant-card-head">
+    <h2 class="ant-card-head-title">我的申请记录 <span class="ant-card-head-sub" id="ar-my-count">共 {{ my_requests|length }} 条</span></h2>
+  </div>
+  <div class="ant-card-body">
+    <div class="tw ant-table-wrap ant-table-wrap-cards">
+      <table class="ant-table ant-table-cards" id="ar-history-table" data-ds-primary>
+        <thead>
+          <tr>
+            <th data-card-title>申请系统（只读）</th>
+            <th>申请理由</th>
+            <th>提交时间</th>
+            <th>审批状态</th>
+            <th>审批人与说明</th>
+          </tr>
+        </thead>
+        <tbody id="ar-history-tbody">
+          {% for r in my_requests %}
+          <tr data-req-id="{{ r.id }}">
+            <td data-label="申请系统（只读）">
+              <div style="display:flex;flex-wrap:wrap;gap:4px">
+                {% for lbl in r.requested_app_labels %}<span class="ant-tag">{{ lbl }}</span>{% endfor %}
+              </div>
+            </td>
+            <td data-label="申请理由" style="max-width:300px;word-break:break-word">{{ r.reason or '—' }}</td>
+            <td data-label="提交时间" style="white-space:nowrap">{{ r.created_at }}</td>
+            <td data-label="审批状态">
+              <span class="ant-tag {{ 'ant-tag-success' if r.status == 'approved' else ('ant-tag-error' if r.status == 'rejected' else 'ant-tag-warning') }}">{{ r.status_label }}</span>
+            </td>
+            <td data-label="审批人与说明">
+              {% if r.reviewer_name %}
+              <div><strong>{{ r.reviewer_name }}</strong> <span style="font-size:12px;color:#475569">{{ r.reviewed_at }}</span></div>
+              {% if r.review_note %}<div style="font-size:12.5px;color:#475569;margin-top:2px">{{ r.review_note }}</div>{% endif %}
+              {% else %}
+              <span style="color:#475569">待超级管理员审批</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr id="ar-empty-row"><td colspan="5" style="text-align:center;color:#475569;padding:24px 0">暂无权限申请记录</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block tail %}
+<script>
+(function () {
+  var form = document.getElementById('ar-submit-form');
+  if (!form) return;
+  var submitBtn = document.getElementById('ar-submit-btn');
+  var reasonEl = document.getElementById('ar-reason');
+  var tbody = document.getElementById('ar-history-tbody');
+  var countEl = document.getElementById('ar-my-count');
+
+  function toast(msg, type) {
+    if (window.MheroFeedback && MheroFeedback.toast) MheroFeedback.toast(msg, type || 'info');
+  }
+
+  function prependRow(req) {
+    if (!tbody || !req) return;
+    var empty = document.getElementById('ar-empty-row');
+    if (empty) empty.remove();
+    var tr = document.createElement('tr');
+    tr.setAttribute('data-req-id', String(req.id));
+    var tdApps = document.createElement('td');
+    tdApps.setAttribute('data-label', '申请系统（只读）');
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px';
+    (req.requested_app_labels || []).forEach(function (lbl) {
+      var tag = document.createElement('span');
+      tag.className = 'ant-tag';
+      tag.textContent = lbl;
+      wrap.appendChild(tag);
+    });
+    tdApps.appendChild(wrap);
+
+    var tdReason = document.createElement('td');
+    tdReason.setAttribute('data-label', '申请理由');
+    tdReason.style.cssText = 'max-width:300px;word-break:break-word';
+    tdReason.textContent = req.reason || '—';
+
+    var tdTime = document.createElement('td');
+    tdTime.setAttribute('data-label', '提交时间');
+    tdTime.style.whiteSpace = 'nowrap';
+    tdTime.textContent = req.created_at || '';
+
+    var tdStatus = document.createElement('td');
+    tdStatus.setAttribute('data-label', '审批状态');
+    var sTag = document.createElement('span');
+    sTag.className = 'ant-tag ant-tag-warning';
+    sTag.textContent = req.status_label || '待审批';
+    tdStatus.appendChild(sTag);
+
+    var tdRev = document.createElement('td');
+    tdRev.setAttribute('data-label', '审批人与说明');
+    var sp = document.createElement('span');
+    sp.style.color = '#475569';
+    sp.textContent = '待超级管理员审批';
+    tdRev.appendChild(sp);
+
+    tr.appendChild(tdApps);
+    tr.appendChild(tdReason);
+    tr.appendChild(tdTime);
+    tr.appendChild(tdStatus);
+    tr.appendChild(tdRev);
+    tbody.insertBefore(tr, tbody.firstChild);
+    if (countEl) {
+      var n = tbody.querySelectorAll('tr[data-req-id]').length;
+      countEl.textContent = '共 ' + n + ' 条';
+    }
+  }
+
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var apps = [];
+    form.querySelectorAll('input[name="apps"]:checked').forEach(function (cb) { apps.push(cb.value); });
+    var reason = (reasonEl ? reasonEl.value : '').trim();
+    if (!apps.length) { toast('请至少选择一个需要申请只读权限的系统', 'error'); return; }
+    if (!reason) { toast('请填写申请理由', 'error'); if (reasonEl) reasonEl.focus(); return; }
+    submitBtn.disabled = true;
+    try {
+      var r = await fetch('/access-requests/submit', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ apps: apps, reason: reason })
+      });
+      var data = await r.json();
+      if (!r.ok || !data.ok) throw new Error(data.error || '提交失败');
+      form.reset();
+      prependRow(data.request);
+      toast(data.message || '权限申请已提交，已通知超级管理员审批', 'success');
+    } catch (err) {
+      toast(err.message || '提交失败', 'error');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

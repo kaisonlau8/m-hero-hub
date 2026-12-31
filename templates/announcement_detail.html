@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}{{ ann.title }} · 公告中心 · 猛士售后智能管理{% endblock %}
+{% block page_id %}announcement-detail{% endblock %}
+{% block spin_tip %}正在加载公告详情…{% endblock %}
+{% block body %}
+<style>
+  .ann-detail-card { max-width: 920px; margin: 0 auto 24px; }
+  .ann-detail-hd { padding: 24px 28px 18px; border-bottom: 1px solid var(--ant-color-split); }
+  .ann-detail-title { margin: 0 0 12px; font-size: 22px; font-weight: 700; line-height: 1.4; color: var(--color-text-primary); }
+  .ann-detail-meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: #475569; }
+  .ann-prose {
+    padding: 24px 28px; font-size: 15px; line-height: 1.75; color: var(--color-text-primary);
+    word-break: break-word;
+  }
+  .ann-prose h1, .ann-prose h2, .ann-prose h3 { margin: 18px 0 10px; line-height: 1.4; font-weight: 600; }
+  .ann-prose p { margin: 0 0 12px; }
+  .ann-prose ul, .ann-prose ol { margin: 8px 0 14px; padding-left: 24px; }
+  .ann-prose blockquote {
+    margin: 12px 0; padding: 12px 16px; border-radius: 10px;
+    background: var(--color-background-secondary-default);
+    border: 1px solid var(--ant-color-split); color: #475569;
+  }
+  .ann-prose table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 14px; }
+  .ann-prose th, .ann-prose td { border: 1px solid var(--ant-color-split); padding: 8px 12px; text-align: left; }
+  .ann-prose th { background: var(--color-background-secondary-default); font-weight: 600; }
+  .ann-prose img {
+    max-width: 100%; height: auto; border-radius: 10px; margin: 10px 0;
+    cursor: zoom-in; border: 1px solid var(--ant-color-split);
+  }
+  .ann-prose hr { border: 0; border-top: 1px solid var(--ant-color-split); margin: 16px 0; }
+  .ann-att-sec { padding: 18px 28px 24px; border-top: 1px solid var(--ant-color-split); background: var(--color-background-secondary-default); }
+  .ann-att-sec h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--color-text-primary); }
+  .ann-att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .ann-att-item {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+    background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-split);
+    border-radius: 10px; color: var(--color-text-primary); text-decoration: none;
+  }
+  @media (hover: hover) {
+    .ann-att-item:hover { border-color: var(--ant-primary); text-decoration: none; }
+  }
+  .ann-att-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 500; }
+  .ann-att-sz { flex: none; font-size: 12px; color: #475569; }
+  .ann-lightbox {
+    position: fixed; inset: 0; z-index: 1200; background: rgba(15, 23, 42, .82);
+    display: flex; align-items: center; justify-content: center; padding: 24px; cursor: zoom-out;
+  }
+  .ann-lightbox[hidden] { display: none !important; }
+  .ann-lightbox img { max-width: 94vw; max-height: 90vh; border-radius: 10px; object-fit: contain; }
+  @media (max-width: 640px) {
+    .ann-detail-hd, .ann-prose, .ann-att-sec { padding-left: 16px; padding-right: 16px; }
+  }
+</style>
+
+<header class="ant-page-header" data-ds-back="/announcements" data-ds-back-label="公告中心" style="max-width:920px;margin:0 auto 14px">
+  <div class="ant-page-header-heading">
+    <a class="ant-btn ant-btn-sm" href="/announcements"><svg class="ai" aria-hidden="true"><use href="#i-left"/></svg>返回公告中心</a>
+  </div>
+  {% if is_global_admin %}
+  <div class="ant-page-header-actions">
+    <a class="ant-btn ant-btn-sm" href="/admin/announcements">前往公告管理</a>
+  </div>
+  {% endif %}
+</header>
+
+<article class="ant-card ann-detail-card">
+  <div class="ann-detail-hd">
+    <h1 class="ann-detail-title">{{ ann.title }}</h1>
+    <div class="ann-detail-meta">
+      {% if ann.is_pinned %}<span class="ant-tag ant-tag-processing">置顶</span>{% endif %}
+      <span>发布人：{{ ann.author_name or '管理员' }}</span>
+      <span>发布时间：{{ ann.created_at }}</span>
+      <span>范围：{{ target_label }}</span>
+    </div>
+  </div>
+  <div class="ann-prose" id="ann-prose-content">{{ ann.content_html|safe }}</div>
+  {% if ann.attachments %}
+  <section class="ann-att-sec" aria-label="公告附件">
+    <h3>相关附件（{{ ann.attachments|length }}）</h3>
+    <div class="ann-att-grid">
+      {% for att in ann.attachments %}
+      <a class="ann-att-item" href="{{ att.url }}" download="{{ att.original_name }}">
+        <svg class="ai" style="color:var(--ant-primary);flex:none" aria-hidden="true"><use href="#i-download"/></svg>
+        <span class="ann-att-name" title="{{ att.original_name }}">{{ att.original_name }}</span>
+        <span class="ann-att-sz">{{ att.size_text or format_file_size(att.size) }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</article>
+
+<div class="ann-lightbox" id="ann-lightbox" role="dialog" aria-modal="true" aria-label="图片预览" hidden></div>
+{% endblock %}
+
+{% block tail %}
+<script>
+(function () {
+  var prose = document.getElementById('ann-prose-content');
+  var lb = document.getElementById('ann-lightbox');
+  if (!prose || !lb) return;
+  prose.addEventListener('click', function (e) {
+    var img = e.target.closest('img');
+    if (!img || !img.src) return;
+    lb.innerHTML = '';
+    var view = document.createElement('img');
+    view.src = img.src;
+    view.alt = img.alt || '放大预览';
+    lb.appendChild(view);
+    lb.hidden = false;
+    document.body.style.overflow = 'hidden';
+  });
+  function closeLb() {
+    lb.hidden = true;
+    lb.innerHTML = '';
+    document.body.style.overflow = '';
+  }
+  lb.addEventListener('click', closeLb);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !lb.hidden) closeLb();
+  });
+})();
+</script>
+{% endblock %}

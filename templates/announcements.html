@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}公告中心 · 猛士售后智能管理{% endblock %}
+{% block page_id %}announcements{% endblock %}
+{% block spin_tip %}正在加载公告…{% endblock %}
+{% block body %}
+<style>
+  .ann-filter { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .ann-filter a.is-cur { background: var(--color-pill-tab-blue-selected-background); color: var(--color-button-ghost-foreground); border-color: var(--ant-primary); font-weight: 600; }
+  .ann-list { display: flex; flex-direction: column; gap: 12px; }
+  .ann-item-card {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 18px 20px; border-radius: 14px;
+    background: var(--ant-color-bg-container);
+    border: 1px solid var(--ant-color-split);
+    color: var(--color-text-primary); text-decoration: none;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+  @media (hover: hover) {
+    .ann-item-card:hover { border-color: var(--ant-primary); box-shadow: var(--shadow-sm); text-decoration: none; }
+  }
+  .ann-item-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ann-item-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--color-text-primary); line-height: 1.4; }
+  .ann-item-excerpt { font-size: 13.5px; color: #475569; line-height: 1.6; }
+  .ann-item-meta { display: flex; align-items: center; gap: 14px; font-size: 12.5px; color: #475569; flex-wrap: wrap; }
+  .ann-unread-dot { width: 8px; height: 8px; border-radius: 50%; background: #dc2626; flex: none; }
+</style>
+
+<header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页">
+  <div class="ant-page-header-heading">
+    <h1>公告中心</h1>
+  </div>
+  {% if is_global_admin %}
+  <div class="ant-page-header-actions">
+    <a class="ant-btn ant-btn-primary" href="/admin/announcements"><svg class="ai" aria-hidden="true"><use href="#i-edit"/></svg>发布与管理公告</a>
+  </div>
+  {% endif %}
+</header>
+
+<div class="ann-filter">
+  <a class="ant-btn {{ 'is-cur' if not only_unread }}" href="/announcements">全部公告</a>
+  <a class="ant-btn {{ 'is-cur' if only_unread }}" href="/announcements?unread=1">仅看未读{% if unread_total %}（{{ unread_total }}）{% endif %}</a>
+</div>
+
+{% if announcements %}
+<div class="ann-list">
+  {% for ann in announcements %}
+  <a class="ann-item-card" href="/announcements/{{ ann.id }}">
+    <div class="ann-item-top">
+      {% if not ann.is_read %}<span class="ann-unread-dot" aria-label="未读"></span>{% endif %}
+      {% if ann.is_pinned %}<span class="ant-tag ant-tag-processing">置顶</span>{% endif %}
+      <h2 class="ann-item-title">{{ ann.title }}</h2>
+      {% if not ann.is_read %}<span class="ant-tag ant-tag-error">未读</span>{% endif %}
+    </div>
+    {% if ann.excerpt %}
+    <div class="ann-item-excerpt">{{ ann.excerpt }}</div>
+    {% endif %}
+    <div class="ann-item-meta">
+      <span>发布人：{{ ann.author_name or '管理员' }}</span>
+      <span>{{ ann.created_at }}</span>
+      {% if ann.attachments %}
+      <span><svg class="ai" aria-hidden="true"><use href="#i-file-text"/></svg> 附件 {{ ann.attachments|length }} 个</span>
+      {% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="ant-card"><div class="ant-card-body">
+  <div class="ant-empty">
+    <div class="ant-empty-image"><svg class="ai" aria-hidden="true"><use href="#i-inbox"/></svg></div>
+    <div class="ant-empty-title">{{ '暂无未读公告' if only_unread else '暂无系统公告' }}</div>
+  </div>
+</div></div>
+{% endif %}
+{% endblock %}

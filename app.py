@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""猛士服务运营控制台黄页。"""
+"""猛士售后智能管理控制台黄页。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from flask import Flask, Response, g, jsonify, redirect, render_template, request, send_from_directory, stream_with_context
+from flask import Flask, Response, g, jsonify, redirect, render_template, request, send_file, send_from_directory, stream_with_context
+
+import hub_store
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, template_folder=str(ROOT / "templates"))
@@ -59,8 +61,8 @@ _auth = _mhero_auth_init(
     default_mode="off",
     public_get_paths=["/healthz", "/ds/brand/*", "/favicon.ico"],
     admin_paths=["/admin/*"],
-    account_paths=["/admin/accounts*"],
-    any_role_paths=["/account/password"],
+    account_paths=["/admin/accounts*", "/admin/access-requests*", "/admin/announcements*"],
+    any_role_paths=["/account/password", "/access-requests/*", "/announcements/*/read"],
     user_get_paths=["/*"],
     custom_auth_routes={"/login", "/otp/send", "/otp/verify", "/logout"},
     userbar=True,
@@ -336,6 +338,167 @@ def _hub_user_scope_badge(u) -> tuple[str, str]:
 app.jinja_env.globals["hub_user_display"] = _hub_user_display
 app.jinja_env.globals["hub_role_label"] = _hub_role_label
 app.jinja_env.globals["hub_user_scope_badge"] = _hub_user_scope_badge
+app.jinja_env.globals["format_file_size"] = hub_store.format_file_size
+
+
+def _hub_db():
+    conn = getattr(g, "_hub_db_conn", None)
+    if conn is None:
+        conn = hub_store.connect(app.config.get("HUB_DB"))
+        g._hub_db_conn = conn
+    return conn
+
+
+@app.teardown_appcontext
+def _close_hub_db(_exc):
+    conn = getattr(g, "_hub_db_conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _hub_media_root():
+    return hub_store.resolve_media_root(app.config.get("HUB_DB"), app.config.get("HUB_MEDIA_DIR"))
+
+
+def _hub_public_base() -> str:
+    from mhero_auth.heroclaw import public_base_url
+    env_pub = (os.getenv("MHERO_PUBLIC_BASE_URL") or "").strip()
+    if env_pub:
+        return env_pub.rstrip("/")
+    return public_base_url()
+
+
+def _hub_sso_secret() -> str:
+    return (
+        _auth.cfg.sso_secret
+        or _auth.cfg.session_secret
+        or os.getenv("MHERO_AUTH_SSO_SECRET")
+        or os.getenv("MHERO_AUTH_HUB_SESSION_SECRET")
+        or os.getenv("MHERO_AUTH_SESSION_SECRET")
+        or "hub-action-dev-secret-0000000000000000"
+    )
+
+
+def _wants_json() -> bool:
+    return (
+        request.headers.get("X-Requested-With", "").lower() == "xmlhttprequest"
+        or "application/json" in (request.headers.get("Accept") or "").lower()
+        or request.is_json
+    )
+
+
+def _app_entry_url(app_id: str) -> str:
+    from mhero_auth.core import GATEWAY_PREFIX
+    base = _hub_public_base()
+    rev = {"report": "/report", "district": "/dms", "cleaner": "/timeout", "nss": "/nss",
+           "contacts": "/contacts", "groups": "/segments", "accident": "/accident",
+           "vip": "/vip", "heroclaw": "/heroclaw", "hub": ""}
+    pfx = rev.get(app_id)
+    if pfx is None:
+        pfx = GATEWAY_PREFIX.get(app_id, "")
+    return f"{base}{pfx}/" if pfx else f"{base}/"
+
+
+def _send_heroclaw_card(
+    *,
+    phone: str = "",
+    open_id: str = "",
+    recipient_name: str = "",
+    recipient_role: str = "",
+    title: str = "",
+    text: str = "",
+    buttons: list[dict[str, str]] | None = None,
+    scene: str = "",
+    biz_key: str = "",
+    event_type: str = "",
+) -> bool:
+    payload = {
+        "phone": str(phone or "").strip(),
+        "open_id": str(open_id or "").strip(),
+        "recipient_name": str(recipient_name or "").strip(),
+        "recipient_role": str(recipient_role or "").strip(),
+        "title": str(title or "").strip(),
+        "text": str(text or "").strip(),
+        "buttons": list(buttons or []),
+        "scene": str(scene or "").strip(),
+        "biz_key": str(biz_key or "").strip(),
+        "event_type": str(event_type or "").strip(),
+    }
+    custom = app.config.get("HEROCLAW_DISPATCHER")
+    if custom is not None:
+        try:
+            custom(payload)
+            return True
+        except Exception:
+            app.logger.exception("custom heroclaw dispatcher failed")
+            return False
+    try:
+        from mhero_auth.heroclaw import HeroClawClient
+        hc = HeroClawClient("hub")
+        if not hc.enabled:
+            return False
+        hc.send_text(
+            open_id=payload["open_id"],
+            phone=payload["phone"],
+            text=payload["text"],
+            title=payload["title"],
+            buttons=payload["buttons"] or None,
+            scene=payload["scene"],
+            recipient_name=payload["recipient_name"],
+            recipient_role=payload["recipient_role"],
+            biz_key=payload["biz_key"],
+            event_type=payload["event_type"],
+        )
+        return True
+    except Exception:
+        app.logger.exception("heroclaw card dispatch failed")
+        return False
+
+
+def _session_effective_apps(sess) -> set[str]:
+    from mhero_auth.policy import TEMPLATE_APP_IDS, policy_file_exists, resolve_effective_apps
+    if sess is None:
+        return set()
+    if getattr(sess, "ga", False) or getattr(sess, "role", "") == "admin":
+        return set(TEMPLATE_APP_IDS)
+    pol_path = _active_policy_path()
+    if policy_file_exists(pol_path):
+        eff = resolve_effective_apps(
+            getattr(sess, "name", ""),
+            getattr(sess, "global_role", "") or getattr(sess, "role", "user"),
+            global_admin=False,
+            global_readonly_admin=bool(getattr(sess, "gr", False)),
+            token_apps=getattr(sess, "apps", ()) or (),
+            path=pol_path,
+        )
+        return {a for a in eff if a in TEMPLATE_APP_IDS}
+    return {a for a in (getattr(sess, "apps", ()) or ()) if a in TEMPLATE_APP_IDS}
+
+
+@app.context_processor
+def _inject_nav_badges():
+    sess = getattr(g, "mhero_session", None)
+    pending_access = 0
+    unread_anns = 0
+    if sess is not None and getattr(sess, "via", "") == "session":
+        try:
+            conn = _hub_db()
+            if getattr(sess, "role", "") == "admin" and getattr(sess, "ga", False):
+                pending_access = hub_store.count_pending_access_requests(conn)
+            role_for_ann = getattr(sess, "global_role", "") or getattr(sess, "role", "user")
+            vis_unread = hub_store.list_visible_announcements(
+                conn, username=getattr(sess, "name", ""), role=role_for_ann, only_unread=True, limit=99
+            )
+            unread_anns = len(vis_unread)
+        except Exception:
+            pass
+    return {
+        "hub_pending_access_count": pending_access,
+        "hub_unread_ann_count": unread_anns,
+    }
 
 
 def _load_all_stores() -> list[dict[str, str]]:
@@ -557,6 +720,26 @@ def _streamed_page(template: str, producer, status: int = 200, headers: dict | N
 
 @app.get("/")
 def index():
+    sess = getattr(g, "mhero_session", None)
+    home_announcements: list[dict] = []
+    popup_announcements: list[dict] = []
+    can_request_access = False
+    if sess is not None and getattr(sess, "via", "") == "session":
+        try:
+            conn = _hub_db()
+            role_for_ann = getattr(sess, "global_role", "") or getattr(sess, "role", "user")
+            vis_anns = hub_store.list_visible_announcements(
+                conn, username=getattr(sess, "name", ""), role=role_for_ann, limit=20
+            )
+            home_announcements = vis_anns[:5]
+            popup_announcements = [a for a in vis_anns if not a.get("is_read") and a.get("require_popup")]
+        except Exception:
+            pass
+        if not (getattr(sess, "role", "") == "admin" and getattr(sess, "ga", False)):
+            from mhero_auth.policy import TEMPLATE_APP_IDS
+            owned = _session_effective_apps(sess)
+            can_request_access = len(set(TEMPLATE_APP_IDS) - owned) > 0
+
     def producer():
         try:
             svcs = probe_services()
@@ -565,12 +748,29 @@ def index():
                 items = [s for s in svcs if s.get("group", "business") == gk]
                 if items:
                     grouped.append({"key": gk, "label": glabel, "services": items})
-            return render_template("index_cards.html", services=svcs, service_groups=grouped)
+            return render_template(
+                "index_cards.html",
+                services=svcs,
+                service_groups=grouped,
+                can_request_access=can_request_access,
+            )
         except Exception:
             app.logger.exception("probe services failed")
-            return render_template("index_cards.html", services=[], service_groups=[], load_err=True)
+            return render_template(
+                "index_cards.html",
+                services=[],
+                service_groups=[],
+                load_err=True,
+                can_request_access=can_request_access,
+            )
 
-    return _streamed_page("index.html", producer)
+    return _streamed_page(
+        "index.html",
+        producer,
+        home_announcements=home_announcements,
+        popup_announcements=popup_announcements,
+        can_request_access=can_request_access,
+    )
 
 
 # ---------------------------------------------------------------- 权限与账号管理（仅管理员；经 Casdoor 管理 API + permissions-policy.json）
@@ -590,6 +790,8 @@ _AUDIT_ACTION_LABELS = {
     "update_template": "更新角色权限模板",
     "update_binding": "更新账号权限与范围",
     "feishu_register": "自动注册",
+    "approve_access": "审批通过权限申请",
+    "reject_access": "驳回权限申请",
 }
 _ROLE_SCOPE_BADGE = {
     "admin": ("全国全读写", "processing"),
@@ -839,18 +1041,33 @@ def accounts_page():
 def accounts_save_template():
     actor = _admin_actor()
     if not actor:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "需要以管理员身份登录"}), 403
         return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
     from mhero_auth.policy import TEMPLATE_APP_IDS, get_account_binding, save_role_template
 
-    role = (request.form.get("role") or "").strip()
+    data_in = request.get_json(silent=True) if request.is_json else None
+    if isinstance(data_in, dict):
+        role = str(data_in.get("role") or "").strip()
+        raw_apps = data_in.get("apps") or []
+        selected = [a for a in raw_apps if a in TEMPLATE_APP_IDS]
+    else:
+        role = (request.form.get("role") or "").strip()
+        selected = [a for a in request.form.getlist("apps") if a in TEMPLATE_APP_IDS]
+
     if role not in ("readonly_admin", "supervisor", "store", "user"):
-        return _acct_render(err="超级管理员模板已锁定全部系统，仅可编辑其余四类角色模板", status=400)
-    selected = [a for a in request.form.getlist("apps") if a in TEMPLATE_APP_IDS]
+        err_msg = "超级管理员模板已锁定全部系统，仅可编辑其余四类角色模板"
+        if _wants_json():
+            return jsonify({"ok": False, "error": err_msg}), 400
+        return _acct_render(err=err_msg, status=400)
     pol_path = _writable_policy_path()
     try:
         save_role_template(pol_path, role, selected)
     except Exception as exc:
-        return _acct_render(err=f"保存权限模板失败：{exc}", status=400)
+        err_msg = f"保存权限模板失败：{exc}"
+        if _wants_json():
+            return jsonify({"ok": False, "error": err_msg}), 400
+        return _acct_render(err=err_msg, status=400)
 
     # 同步 Casdoor mhero-app-* 角色成员（仅跟随模板的同角色账号，最佳努力不阻断策略落盘）
     svc = get_account_service()
@@ -880,19 +1097,105 @@ def accounts_save_template():
             apps_zh = "、".join(_app_label(a) for a in selected) or "无"
             svc.audit(actor.name, "update_template", _role_label(role), f"默认系统：{apps_zh}（同步 {synced_cnt} 个账号）")
 
-    return redirect(
-        "/admin/accounts?msg="
-        + urllib.parse.quote(f"已更新「{_role_label(role)}」权限模板（共 {len(selected)} 个系统）")
+    ok_msg = f"已更新「{_role_label(role)}」权限模板（共 {len(selected)} 个系统）"
+    if _wants_json():
+        return jsonify({
+            "ok": True,
+            "message": ok_msg,
+            "role": role,
+            "apps": selected,
+            "app_labels": [_app_label(a) for a in selected],
+            "synced": synced_cnt,
+        })
+    return redirect("/admin/accounts?msg=" + urllib.parse.quote(ok_msg))
+
+
+def _build_enriched_account_payload(svc, target_name: str, actor_name: str) -> dict | None:
+    from mhero_auth.policy import (
+        TEMPLATE_APP_IDS,
+        get_account_binding,
+        lookup_contacts_supervisor_regions,
+        normalize_regions,
+        normalize_store_codes,
+        policy_file_exists,
+        resolve_effective_apps,
     )
+    from mhero_auth.roles import APP_ROLE_LABEL, ROLE_LABEL
+
+    rows = [r for r in svc.snapshot() if isinstance(r, dict)]
+    row = next((r for r in rows if str(r.get("name") or "").strip().lower() == target_name.lower()), None)
+    if row is None:
+        return None
+    pol_path = _active_policy_path()
+    has_pol = policy_file_exists(pol_path)
+    all_stores = _load_all_stores()
+    store_name_map = {st["code"]: st["name"] for st in all_stores}
+    uname = str(row.get("name") or "").strip()
+    uname_low = uname.lower()
+    level = str(row.get("level") or "user")
+    clean_disp = _safe_display_name(uname, str(row.get("display") or ""), fallback="未命名账号")
+    binding = get_account_binding(uname_low, pol_path) if has_pol else {
+        "regions": [], "store_codes": [], "use_template_apps": True, "custom_apps": []
+    }
+    explicit_regions = tuple(normalize_regions(binding.get("regions") or []))
+    contacts_regions = lookup_contacts_supervisor_regions(uname, clean_disp) if level == "supervisor" else ()
+    effective_regions = explicit_regions or contacts_regions
+    store_codes = tuple(normalize_store_codes(binding.get("store_codes") or []))
+    store_names = tuple(store_name_map.get(c, c) for c in store_codes)
+    use_template_apps = bool(binding.get("use_template_apps", True))
+    custom_apps = tuple(a for a in (binding.get("custom_apps") or []) if a in TEMPLATE_APP_IDS)
+    if level == "admin":
+        eff_apps = tuple(TEMPLATE_APP_IDS)
+    elif has_pol:
+        eff_apps = resolve_effective_apps(
+            uname_low,
+            level,
+            global_admin=False,
+            global_readonly_admin=(level == "readonly_admin"),
+            token_apps=row.get("apps") or (),
+            path=pol_path,
+        )
+    else:
+        eff_apps = tuple(a for a in (row.get("apps") or []) if a in TEMPLATE_APP_IDS)
+    scope_label, scope_tone, scope_title = _compute_account_scope(level, effective_regions, store_codes, store_names)
+    app_roles = dict(row.get("app_roles") or {})
+    return {
+        "name": uname,
+        "display": clean_disp,
+        "is_phone": _is_phone_str(uname),
+        "level": level,
+        "level_label": ROLE_LABEL.get(level, level),
+        "disabled": bool(row.get("disabled")),
+        "need_update_password": bool(row.get("need_update_password")),
+        "is_self": uname == actor_name,
+        "explicit_regions": list(explicit_regions),
+        "contacts_regions": list(contacts_regions),
+        "effective_regions": list(effective_regions),
+        "store_codes": list(store_codes),
+        "store_names": list(store_names),
+        "use_template_apps": use_template_apps,
+        "custom_apps": list(custom_apps),
+        "effective_apps": list(eff_apps),
+        "effective_app_labels": [_app_label(a) for a in eff_apps if a in TEMPLATE_APP_IDS],
+        "scope_label": scope_label,
+        "scope_tone": scope_tone,
+        "scope_title": scope_title,
+        "app_roles": app_roles,
+        "app_role_tags": [f"{_app_label(a)}：{APP_ROLE_LABEL.get(ro, ro)}" for a, ro in app_roles.items()],
+    }
 
 
 @app.post("/admin/accounts/binding")
 def accounts_save_binding():
     actor = _admin_actor()
     if not actor:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "需要以管理员身份登录"}), 403
         return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
     svc = get_account_service()
     if svc is None:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "账号服务未配置"}), 400
         return _acct_render(err="账号服务未配置", status=400)
 
     from mhero_auth.accounts import AccountError
@@ -909,14 +1212,21 @@ def accounts_save_binding():
     name = (request.form.get("name") or "").strip().lower()
     level = (request.form.get("level") or "").strip()
     if not name or level not in ROLES:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "账号或角色参数无效"}), 400
         return _acct_render(err="账号或角色参数无效", status=400)
 
     try:
         rows = [r for r in svc.snapshot() if isinstance(r, dict)]
     except Exception as exc:
-        return _acct_render(err=f"读取账号列表失败：{exc}", status=502)
+        err_msg = f"读取账号列表失败：{exc}"
+        if _wants_json():
+            return jsonify({"ok": False, "error": err_msg}), 502
+        return _acct_render(err=err_msg, status=502)
     target = next((r for r in rows if str(r.get("name") or "").strip().lower() == name), None)
     if target is None:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "未找到目标账号"}), 404
         return _acct_render(err="未找到目标账号", status=404)
 
     target_raw_name = str(target.get("name") or name)
@@ -933,12 +1243,15 @@ def accounts_save_binding():
     pol_path = _writable_policy_path()
     try:
         if level != cur_level:
-            svc.set_level(
-                actor.name,
-                target_raw_name,
-                level,
-                force_relogin=(_auth.cfg.login_mode != "feishu_otp"),
-            )
+            try:
+                svc.set_level(
+                    actor.name,
+                    target_raw_name,
+                    level,
+                    force_relogin=(_auth.cfg.login_mode != "feishu_otp"),
+                )
+            except TypeError:
+                svc.set_level(actor.name, target_raw_name, level)
         save_account_binding(
             pol_path,
             name,
@@ -965,9 +1278,13 @@ def accounts_save_binding():
             if cur_ar != app_role_val:
                 svc.set_app_role(actor.name, target_raw_name, app_role_app, app_role_val)
     except AccountError as exc:
+        if _wants_json():
+            return jsonify({"ok": False, "error": str(exc)}), (exc.status if exc.status != 404 else 400)
         return _acct_render(err=str(exc), status=exc.status if exc.status != 404 else 400)
     except CasdoorError as exc:
         svc.audit(actor.name, "update_binding", target_raw_name, f"FAILED: {exc}", ok=False)
+        if _wants_json():
+            return jsonify({"ok": False, "error": f"保存账号权限失败：{exc}"}), 502
         return _acct_render(err=f"保存账号权限失败：{exc}", status=502)
 
     scope_parts = [f"角色：{_role_label(level)}"]
@@ -979,7 +1296,49 @@ def accounts_save_binding():
         scope_parts.append("自定义系统：" + ("、".join(_app_label(a) for a in custom_apps) or "无"))
     if hasattr(svc, "audit"):
         svc.audit(actor.name, "update_binding", target_raw_name, "；".join(scope_parts))
-    return redirect("/admin/accounts?msg=" + urllib.parse.quote(f"已更新「{target_disp}」的权限与数据范围"))
+    ok_msg = f"已更新「{target_disp}」的权限与数据范围"
+    if _wants_json():
+        return jsonify({
+            "ok": True,
+            "message": ok_msg,
+            "account": _build_enriched_account_payload(svc, target_raw_name, actor.name),
+        })
+    return redirect("/admin/accounts?msg=" + urllib.parse.quote(ok_msg))
+
+
+@app.post("/admin/accounts/toggle-disabled")
+def accounts_toggle_disabled():
+    actor = _admin_actor()
+    if not actor:
+        return jsonify({"ok": False, "error": "需要以管理员身份登录"}), 403
+    svc = get_account_service()
+    if svc is None:
+        return jsonify({"ok": False, "error": "账号服务未配置"}), 400
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    name = str(payload.get("name") or "").strip().lower()
+    want_disabled = str(payload.get("disabled") or "").strip().lower() in ("1", "true", "yes")
+    if not name:
+        return jsonify({"ok": False, "error": "缺少目标账号参数"}), 400
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+    try:
+        rows = [r for r in svc.snapshot() if isinstance(r, dict)]
+        target = next((r for r in rows if str(r.get("name") or "").strip().lower() == name), None)
+        raw_name = str((target or {}).get("name") or name)
+        disp = _safe_display_name(raw_name, str((target or {}).get("display") or ""), fallback="指定账号")
+        svc.set_disabled(actor.name, raw_name, want_disabled)
+    except AccountError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), (exc.status if exc.status != 404 else 400)
+    except CasdoorError as exc:
+        svc.audit(actor.name, "set_disabled", name, f"FAILED: {exc}", ok=False)
+        return jsonify({"ok": False, "error": f"操作失败：{exc}"}), 502
+    verb = "停用" if want_disabled else "启用"
+    return jsonify({
+        "ok": True,
+        "message": f"已{verb}账号「{disp}」",
+        "disabled": want_disabled,
+        "account": _build_enriched_account_payload(svc, raw_name, actor.name),
+    })
 
 
 def _form_params() -> tuple[str, dict]:
@@ -1092,16 +1451,22 @@ def _format_audit_rows(rows: list[dict], name_map: dict[str, str] | None = None)
 def accounts_prepare():
     actor = _admin_actor()
     if not actor:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "需要以管理员身份登录"}), 403
         return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
     svc = get_account_service()
     action, p = _form_params()
     if svc is None or action not in _ACTIONS or not p["name"]:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "请求无效或账号服务未配置"}), 400
         return _acct_render(err="请求无效或账号服务未配置", status=400)
     from mhero_auth.accounts import AccountError, check_password
     try:
         if action in ("create", "reset_password"):
             check_password(p["name"], p["password"])
     except AccountError as exc:
+        if _wants_json():
+            return jsonify({"ok": False, "error": str(exc)}), 400
         return _acct_render(err=str(exc), status=400)
     token = svc.make_token(actor.name, action, p)
     apps_zh = "、".join(_app_label(a) for a in p["apps"]) or "无"
@@ -1118,19 +1483,26 @@ def accounts_prepare():
                "set_apps": f"把「{target_label}」可访问的系统改为：{apps_zh}；对方需要重新登录。",
                "set_app_role": f"把「{target_label}」在「{_app_label(p['app'])}」里的角色设为：{_role_label(p['app_role'])}；对方需要重新登录。",
                "set_disabled": f"{'停用' if p['disabled'] == '1' else '启用'}账号「{target_label}」；{'对方登录立即作废。' if p['disabled'] == '1' else ''}"}[action]
-    return _acct_render(confirm={"action": action, "title": _ACTIONS[action], "summary": summary, "params": p, "token": token})
+    confirm_obj = {"action": action, "title": _ACTIONS[action], "summary": summary, "params": p, "token": token}
+    if _wants_json():
+        return jsonify({"ok": True, "confirm": confirm_obj})
+    return _acct_render(confirm=confirm_obj)
 
 
 @app.post("/admin/accounts/execute")
 def accounts_execute():
     actor = _admin_actor()
     if not actor:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "需要以管理员身份登录"}), 403
         return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
     svc = get_account_service()
     action, p = _form_params()
     if svc is None or action not in _ACTIONS or not svc.check_token(request.form.get("token", ""), actor.name, action, p):
         if svc is not None:
             svc.audit(actor.name, action or "?", p["name"], "DENIED: 确认已过期或被篡改", ok=False)
+        if _wants_json():
+            return jsonify({"ok": False, "error": "确认已过期或内容被改动，请重新操作"}), 400
         return _acct_render(err="确认已过期或内容被改动，请重新操作", status=400)
     from mhero_auth.accounts import AccountError
     from mhero_auth.casdoor_admin import CasdoorError
@@ -1172,12 +1544,24 @@ def accounts_execute():
         else:
             svc.set_disabled(actor.name, p["name"], p["disabled"] == "1")
     except AccountError as exc:
+        if _wants_json():
+            return jsonify({"ok": False, "error": str(exc)}), (exc.status if exc.status != 404 else 400)
         return _acct_render(err=str(exc), status=exc.status if exc.status != 404 else 400)
     except CasdoorError as exc:
         svc.audit(actor.name, action, p["name"], f"FAILED: {exc}", ok=False)
+        if _wants_json():
+            return jsonify({"ok": False, "error": f"账号操作失败：{exc}"}), 502
         return _acct_render(err=f"账号操作失败：{exc}", status=502)
     target_label = _safe_display_name(p["name"], p["display"], fallback="指定账号")
-    return redirect("/admin/accounts?msg=" + urllib.parse.quote(f"已完成：{_ACTIONS[action]}（{target_label}）"))
+    ok_msg = f"已完成：{_ACTIONS[action]}（{target_label}）"
+    if _wants_json():
+        return jsonify({
+            "ok": True,
+            "message": ok_msg,
+            "action": action,
+            "account": _build_enriched_account_payload(svc, p["name"], actor.name),
+        })
+    return redirect("/admin/accounts?msg=" + urllib.parse.quote(ok_msg))
 
 
 def _self_session():
@@ -1516,11 +1900,787 @@ def account_password():
     return redirect("/account?msg=" + urllib.parse.quote("密码已修改，下次登录请使用新密码"))
 
 
+# ---------------------------------------------------------------- 权限申请与超管审批（仅限只读权限；绝不挂 /api/*）
+def _decorate_access_request(req: dict) -> dict:
+    apps = list(req.get("requested_apps") or [])
+    return {
+        **req,
+        "applicant_role_label": _hub_role_label(req.get("applicant_role", "user")),
+        "requested_app_labels": [_app_label(a) for a in apps],
+        "status_label": {"pending": "待审批", "approved": "已通过", "rejected": "已驳回"}.get(req.get("status", ""), req.get("status", "")),
+    }
+
+
+def _notify_admins_new_access_request(req: dict) -> int:
+    from mhero_auth.core import sign_action_token
+    base = _hub_public_base()
+    sso_sec = _hub_sso_secret()
+    rid = str(req["id"])
+    tok_approve = sign_action_token(sso_sec, "access_approve", rid, ttl=72 * 3600)
+    tok_reject = sign_action_token(sso_sec, "access_reject", rid, ttl=72 * 3600)
+    apps_zh = "、".join(_app_label(a) for a in (req.get("requested_apps") or []))
+    role_zh = _hub_role_label(req.get("applicant_role", "user"))
+    reason = str(req.get("reason") or "未填写").strip()
+    title = f"权限申请待审批 · {req['applicant_name']}"
+    body = (
+        f"**申请人**：{req['applicant_name']}（{role_zh}）\n"
+        f"**申请系统（只读）**：{apps_zh}\n"
+        f"**申请理由**：{reason}\n"
+        f"**提交时间**：{req['created_at']}"
+    )
+    buttons = [
+        {"label": "同意", "type": "primary", "url": f"{base}/admin/access-requests/{rid}/quick-action?decision=approve&token={urllib.parse.quote(tok_approve, safe='')}"},
+        {"label": "驳回", "type": "danger", "url": f"{base}/admin/access-requests/{rid}/quick-action?decision=reject&token={urllib.parse.quote(tok_reject, safe='')}"},
+        {"label": "查看详情", "type": "default", "url": f"{base}/admin/access-requests"},
+    ]
+
+    targets: list[tuple[str, str, str]] = []  # (phone, open_id, display_name)
+    svc = get_account_service()
+    if svc is not None:
+        try:
+            for row in svc.snapshot():
+                if not isinstance(row, dict) or row.get("level") != "admin" or row.get("disabled"):
+                    continue
+                uname = str(row.get("name") or "").strip()
+                disp = _safe_display_name(uname, str(row.get("display") or ""), fallback="超级管理员")
+                ph = uname if _is_phone_str(uname) else ""
+                if ph:
+                    targets.append((ph, "", disp))
+        except Exception:
+            pass
+    if not targets:
+        for oid in (os.getenv("MHERO_ADMIN_OPEN_IDS") or "").split(","):
+            oid = oid.strip()
+            if oid:
+                targets.append(("", oid, "超级管理员"))
+
+    sent = 0
+    for ph, oid, disp in targets:
+        if _send_heroclaw_card(
+            phone=ph,
+            open_id=oid,
+            recipient_name=disp,
+            recipient_role="admin",
+            title=title,
+            text=body,
+            buttons=buttons,
+            scene="权限申请待审批",
+            biz_key=f"access_req:{rid}",
+            event_type="access_request_submitted",
+        ):
+            sent += 1
+    return sent
+
+
+def _notify_applicant_review_result(req: dict, decision: str) -> bool:
+    base = _hub_public_base()
+    apps = list(req.get("requested_apps") or [])
+    apps_zh = "、".join(_app_label(a) for a in apps)
+    uname = str(req.get("applicant_username") or "").strip()
+    ph = uname if _is_phone_str(uname) else ""
+    note = str(req.get("review_note") or "").strip()
+    if decision == "approve":
+        title = "权限申请已通过"
+        body = (
+            f"您申请的只读访问系统已审批通过，立即生效（无需重新登录）：\n"
+            f"**开通系统（只读）**：{apps_zh}\n"
+            f"**审批人**：{req.get('reviewer_name') or '超级管理员'}"
+        )
+        if note:
+            body += f"\n**审批说明**：{note}"
+        first_url = _app_entry_url(apps[0]) if apps else f"{base}/"
+        buttons = [
+            {"label": "立即前往使用", "type": "primary", "url": first_url},
+            {"label": "查看申请记录", "type": "default", "url": f"{base}/access-requests"},
+        ]
+    else:
+        title = "权限申请已驳回"
+        body = (
+            f"您提交的只读权限申请未通过审批：\n"
+            f"**申请系统**：{apps_zh}\n"
+            f"**审批人**：{req.get('reviewer_name') or '超级管理员'}"
+        )
+        if note:
+            body += f"\n**驳回原因**：{note}"
+        buttons = [
+            {"label": "查看申请记录", "type": "primary", "url": f"{base}/access-requests"},
+        ]
+    if not ph and app.config.get("HEROCLAW_DISPATCHER") is None:
+        return False
+    return _send_heroclaw_card(
+        phone=ph,
+        recipient_name=str(req.get("applicant_name") or "用户"),
+        recipient_role=str(req.get("applicant_role") or "user"),
+        title=title,
+        text=body,
+        buttons=buttons,
+        scene="权限申请审批结果",
+        biz_key=f"access_req:{req['id']}",
+        event_type="access_request_reviewed",
+    )
+
+
+def _execute_access_review(req_id: int, decision: str, actor, note: str = "") -> tuple[bool, str, dict | None]:
+    if decision not in ("approve", "reject"):
+        return False, "审批动作无效", None
+    conn = _hub_db()
+    existing = hub_store.get_access_request(conn, req_id)
+    if existing is None:
+        return False, "未找到该权限申请记录", None
+    if existing["status"] != "pending":
+        st_lbl = "已通过" if existing["status"] == "approved" else "已驳回"
+        return False, f"该申请已处理完毕（当前状态：{st_lbl}），无需重复操作", _decorate_access_request(existing)
+
+    reviewer_disp = _safe_display_name(actor.name, actor.display, fallback="超级管理员")
+    new_status = "approved" if decision == "approve" else "rejected"
+    if decision == "approve":
+        from mhero_auth.policy import grant_readonly_apps
+        pol_path = _writable_policy_path()
+        ov_path = _auth.cfg.overrides_file or None
+        svc = get_account_service()
+        cur_apps: list[str] = []
+        if svc is not None:
+            try:
+                snap = [r for r in svc.snapshot() if isinstance(r, dict)]
+                matched = next((r for r in snap if str(r.get("name") or "").strip().lower() == existing["applicant_username"]), None)
+                if matched:
+                    cur_apps = list(matched.get("apps") or [])
+            except Exception:
+                pass
+        grant_res = grant_readonly_apps(
+            pol_path,
+            existing["applicant_username"],
+            existing["requested_apps"],
+            current_role=existing["applicant_role"],
+            current_apps=cur_apps,
+            overrides_path=ov_path,
+        )
+        # 同步 Casdoor mhero-app-* 角色（最佳努力，确保兼容旧 Casdoor 鉴权校验）
+        if svc is not None and hasattr(svc, "set_apps"):
+            try:
+                svc.set_apps(actor.name, existing["applicant_username"], sorted(set(grant_res["apps"]) | {"hub"}))
+            except Exception:
+                pass
+        if svc is not None and hasattr(svc, "audit"):
+            apps_zh = "、".join(_app_label(a) for a in existing["requested_apps"])
+            svc.audit(actor.name, "approve_access", existing["applicant_username"], f"只读开通：{apps_zh}")
+    else:
+        svc = get_account_service()
+        if svc is not None and hasattr(svc, "audit"):
+            apps_zh = "、".join(_app_label(a) for a in existing["requested_apps"])
+            svc.audit(actor.name, "reject_access", existing["applicant_username"], f"驳回申请：{apps_zh}" + (f"（{note}）" if note else ""))
+
+    updated = hub_store.update_access_request_status(
+        conn,
+        req_id,
+        status=new_status,
+        reviewer_name=reviewer_disp,
+        review_note=note,
+    )
+    if updated is None:
+        latest = hub_store.get_access_request(conn, req_id)
+        return False, "该申请已被其他管理员处理", (_decorate_access_request(latest) if latest else None)
+
+    _notify_applicant_review_result(updated, decision)
+    msg = (
+        f"已同意「{updated['applicant_name']}」的只读权限申请，权限已实时生效"
+        if decision == "approve"
+        else f"已驳回「{updated['applicant_name']}」的权限申请"
+    )
+    return True, msg, _decorate_access_request(updated)
+
+
+@app.get("/access-requests")
+def access_requests_page():
+    sess = _self_session()
+    if sess is None:
+        return Response("403 请先登录", 403, mimetype="text/plain; charset=utf-8")
+    from mhero_auth.policy import TEMPLATE_APP_IDS
+    owned = _session_effective_apps(sess)
+    svc_map = {s["id"]: s for s in _SERVICE_DEFS}
+    available_apps = []
+    for aid in TEMPLATE_APP_IDS:
+        if aid in owned:
+            continue
+        meta = svc_map.get(aid) or {}
+        available_apps.append({
+            "id": aid,
+            "name": meta.get("name") or _app_label(aid),
+            "desc": meta.get("desc") or "",
+            "icon": meta.get("icon") or "appstore",
+            "accent": meta.get("accent") or "blue",
+        })
+    owned_labels = [_app_label(a) for a in TEMPLATE_APP_IDS if a in owned]
+    conn = _hub_db()
+    my_rows = [_decorate_access_request(r) for r in hub_store.list_access_requests(conn, applicant_username=sess.name)]
+    pending_apps = {a for r in my_rows if r["status"] == "pending" for a in r["requested_apps"]}
+    resp = Response(
+        render_template(
+            "access_requests.html",
+            available_apps=available_apps,
+            owned_labels=owned_labels,
+            pending_apps=pending_apps,
+            my_requests=my_rows,
+            is_global_admin=bool(sess.role == "admin" and sess.ga),
+            user_display=_hub_user_display(sess),
+            user_role_label=_hub_role_label(sess.global_role or sess.role),
+        ),
+        mimetype="text/html",
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/access-requests/submit")
+def access_requests_submit():
+    sess = _self_session()
+    if sess is None:
+        return jsonify({"ok": False, "error": "请先登录"}), 401
+    if sess.role == "admin" and sess.ga:
+        return jsonify({"ok": False, "error": "超级管理员已拥有全平台全部系统权限，无需提交申请"}), 400
+    from mhero_auth.policy import TEMPLATE_APP_IDS
+    data = request.get_json(silent=True)
+    if isinstance(data, dict):
+        raw_apps = data.get("apps") or []
+        reason = str(data.get("reason") or "").strip()
+    else:
+        raw_apps = request.form.getlist("apps")
+        reason = str(request.form.get("reason") or "").strip()
+    if not isinstance(raw_apps, list):
+        raw_apps = [raw_apps]
+    owned = _session_effective_apps(sess)
+    clean_apps = [a for a in TEMPLATE_APP_IDS if a in {str(x).strip() for x in raw_apps} and a not in owned]
+    if not clean_apps:
+        return jsonify({"ok": False, "error": "请选择尚未开通且允许申请只读权限的业务系统"}), 400
+    if not reason:
+        return jsonify({"ok": False, "error": "请简要填写申请用途或业务理由"}), 400
+
+    conn = _hub_db()
+    applicant_disp = _hub_user_display(sess)
+    applicant_role = sess.global_role or sess.role
+    req_obj = hub_store.create_access_request(
+        conn,
+        applicant_username=sess.name,
+        applicant_name=applicant_disp,
+        applicant_role=applicant_role,
+        requested_apps=clean_apps,
+        reason=reason,
+    )
+    _notify_admins_new_access_request(req_obj)
+    return jsonify({
+        "ok": True,
+        "message": "权限申请已提交，已通知超级管理员审批",
+        "request": _decorate_access_request(req_obj),
+    })
+
+
+@app.get("/admin/access-requests")
+def admin_access_requests_page():
+    if not _admin_actor():
+        return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
+    status_filter = (request.args.get("status") or "").strip()
+    if status_filter not in ("", "pending", "approved", "rejected"):
+        status_filter = ""
+    conn = _hub_db()
+    rows = [_decorate_access_request(r) for r in hub_store.list_access_requests(conn, status=status_filter)]
+    pending_cnt = hub_store.count_pending_access_requests(conn)
+    resp = Response(
+        render_template(
+            "admin_access_requests.html",
+            requests_list=rows,
+            status_filter=status_filter,
+            pending_count=pending_cnt,
+        ),
+        mimetype="text/html",
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/admin/access-requests/<int:req_id>/review")
+def admin_access_requests_review(req_id: int):
+    actor = _admin_actor()
+    if not actor:
+        return jsonify({"ok": False, "error": "需要以超级管理员身份登录"}), 403
+    data = request.get_json(silent=True) or request.form.to_dict()
+    decision = str(data.get("decision") or "").strip().lower()
+    note = str(data.get("note") or data.get("review_note") or "").strip()
+    ok, msg, updated = _execute_access_review(req_id, decision, actor, note)
+    conn = _hub_db()
+    pending_cnt = hub_store.count_pending_access_requests(conn)
+    return jsonify({"ok": ok, "message": msg, "error": ("" if ok else msg), "request": updated, "pending_count": pending_cnt}), (200 if ok else 400)
+
+
+@app.route("/admin/access-requests/<int:req_id>/quick-action", methods=["GET", "POST"])
+def admin_access_request_quick_action(req_id: int):
+    actor = _admin_actor()
+    if not actor:
+        return Response("403 需要以超级管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
+    from mhero_auth.core import verify_action_token
+
+    if request.method == "POST":
+        decision = str(request.form.get("decision") or request.args.get("decision") or "").strip().lower()
+        token = str(request.form.get("token") or request.args.get("token") or "").strip()
+        note = str(request.form.get("note") or "").strip()
+    else:
+        decision = str(request.args.get("decision") or "").strip().lower()
+        token = str(request.args.get("token") or "").strip()
+        note = ""
+
+    expected_action = f"access_{decision}" if decision in ("approve", "reject") else "__invalid__"
+    verified = verify_action_token(
+        _hub_sso_secret(),
+        token,
+        expected_action=expected_action,
+        expected_target=str(req_id),
+        now=_auth.cfg.clock(),
+    )
+    conn = _hub_db()
+    req_raw = hub_store.get_access_request(conn, req_id)
+    req_obj = _decorate_access_request(req_raw) if req_raw else None
+
+    if verified is None:
+        resp = Response(
+            render_template(
+                "access_quick_action.html",
+                req=req_obj,
+                decision=decision,
+                token="",
+                token_valid=False,
+                done_ok=False,
+                done_msg="该审批链接无效或已过期，请前往审批工作台操作。",
+            ),
+            status=400,
+            mimetype="text/html",
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    if req_obj is None:
+        resp = Response(
+            render_template(
+                "access_quick_action.html",
+                req=None,
+                decision=decision,
+                token=token,
+                token_valid=False,
+                done_ok=False,
+                done_msg="未找到该权限申请记录。",
+            ),
+            status=404,
+            mimetype="text/html",
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    if request.method == "POST":
+        ok, msg, updated = _execute_access_review(req_id, decision, actor, note)
+        resp = Response(
+            render_template(
+                "access_quick_action.html",
+                req=updated or req_obj,
+                decision=decision,
+                token=token,
+                token_valid=True,
+                done_ok=ok,
+                done_msg=msg,
+                executed=True,
+            ),
+            status=(200 if ok else 400),
+            mimetype="text/html",
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    resp = Response(
+        render_template(
+            "access_quick_action.html",
+            req=req_obj,
+            decision=decision,
+            token=token,
+            token_valid=True,
+            done_ok=False,
+            done_msg="",
+            executed=False,
+        ),
+        mimetype="text/html",
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# ---------------------------------------------------------------- 富文本公告系统（绝不挂 /api/*）
+def _target_summary(ann: dict, name_map: dict[str, str] | None = None) -> str:
+    ttype = ann.get("target_type", "all")
+    tvals = ann.get("target_values") or []
+    if ttype == "all":
+        return "全体人员"
+    if ttype == "roles":
+        return "群体：" + ("、".join(_role_label(r) for r in tvals) or "—")
+    if ttype == "users":
+        nmap = name_map or {}
+        labels = [_safe_display_name(u, nmap.get(u) or nmap.get(u.lower()) or "", fallback="指定成员") for u in tvals]
+        short = "、".join(labels[:3]) + (f" 等 {len(labels)} 人" if len(labels) > 3 else "")
+        return f"指定人员：{short}" if labels else "指定人员"
+    return "全体人员"
+
+
+def _active_accounts_directory() -> tuple[list[dict], dict[str, str]]:
+    svc = get_account_service()
+    people: list[dict] = []
+    name_map: dict[str, str] = {}
+    if svc is None:
+        return people, name_map
+    try:
+        for row in svc.snapshot():
+            if not isinstance(row, dict) or row.get("disabled"):
+                continue
+            uname = str(row.get("name") or "").strip()
+            if not uname:
+                continue
+            disp = _safe_display_name(uname, str(row.get("display") or ""), fallback="用户")
+            level = str(row.get("level") or "user")
+            name_map[uname] = disp
+            name_map[uname.lower()] = disp
+            people.append({
+                "username": uname.lower(),
+                "display": disp,
+                "role": level,
+                "role_label": _role_label(level),
+                "phone": uname if _is_phone_str(uname) else "",
+            })
+    except Exception:
+        pass
+    people.sort(key=lambda x: (x["role"] != "admin", x["display"], x["username"]))
+    return people, name_map
+
+
+def _push_announcement_feishu(ann: dict, people: list[dict]) -> int:
+    base = _hub_public_base()
+    aid = ann["id"]
+    excerpt = ann.get("excerpt") or hub_store.html_to_plain_excerpt(ann.get("content_html", ""), 180)
+    title = f"系统公告 · {ann['title']}"
+    body = f"{excerpt or '请点击下方按钮查看完整公告内容。'}\n\n**发布人**：{ann.get('author_name') or '管理员'}\n**发布时间**：{ann.get('updated_at') or ann.get('created_at')}"
+    buttons = [
+        {"label": "查看公告详情", "type": "primary", "url": f"{base}/announcements/{aid}"},
+        {"label": "前往工作台", "type": "default", "url": f"{base}/"},
+    ]
+    targets = [
+        p for p in people
+        if hub_store.is_announcement_visible(ann, p["username"], p["role"])
+        and (p.get("phone") or app.config.get("HEROCLAW_DISPATCHER") is not None)
+    ]
+    sent = 0
+    for p in targets:
+        if _send_heroclaw_card(
+            phone=p.get("phone", ""),
+            recipient_name=p["display"],
+            recipient_role=p["role"],
+            title=title,
+            text=body,
+            buttons=buttons,
+            scene="系统公告推送",
+            biz_key=f"announcement:{aid}",
+            event_type="announcement_published",
+        ):
+            sent += 1
+    return sent
+
+
+@app.get("/announcements")
+def announcements_page():
+    sess = _self_session()
+    if sess is None:
+        return Response("403 请先登录", 403, mimetype="text/plain; charset=utf-8")
+    only_unread = request.args.get("unread") == "1"
+    role_for_ann = sess.global_role or sess.role
+    conn = _hub_db()
+    items = hub_store.list_visible_announcements(conn, username=sess.name, role=role_for_ann, only_unread=only_unread, limit=100)
+    unread_total = len(hub_store.list_visible_announcements(conn, username=sess.name, role=role_for_ann, only_unread=True, limit=99))
+    resp = Response(
+        render_template(
+            "announcements.html",
+            announcements=items,
+            only_unread=only_unread,
+            unread_total=unread_total,
+            is_global_admin=bool(sess.role == "admin" and sess.ga),
+        ),
+        mimetype="text/html",
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/announcements/<int:ann_id>")
+def announcement_detail_page(ann_id: int):
+    sess = _self_session()
+    if sess is None:
+        return Response("403 请先登录", 403, mimetype="text/plain; charset=utf-8")
+    conn = _hub_db()
+    ann = hub_store.get_announcement(conn, ann_id)
+    if ann is None:
+        return Response("404 公告不存在", 404, mimetype="text/plain; charset=utf-8")
+    is_admin = bool(sess.role == "admin" and sess.ga)
+    role_for_ann = sess.global_role or sess.role
+    if not is_admin and not hub_store.is_announcement_visible(ann, sess.name, role_for_ann):
+        return Response("403 您无权查看该公告", 403, mimetype="text/plain; charset=utf-8")
+    if ann["status"] == "published":
+        hub_store.mark_announcement_read(conn, ann_id, username=sess.name, display_name=_hub_user_display(sess))
+    _, name_map = _active_accounts_directory()
+    resp = Response(
+        render_template(
+            "announcement_detail.html",
+            ann=ann,
+            target_label=_target_summary(ann, name_map),
+            is_global_admin=is_admin,
+        ),
+        mimetype="text/html",
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/announcements/<int:ann_id>/read")
+def announcement_mark_read(ann_id: int):
+    sess = _self_session()
+    if sess is None:
+        return jsonify({"ok": False, "error": "请先登录"}), 401
+    conn = _hub_db()
+    ann = hub_store.get_announcement(conn, ann_id)
+    if ann is None:
+        return jsonify({"ok": False, "error": "公告不存在"}), 404
+    is_admin = bool(sess.role == "admin" and sess.ga)
+    role_for_ann = sess.global_role or sess.role
+    if not is_admin and not hub_store.is_announcement_visible(ann, sess.name, role_for_ann):
+        return jsonify({"ok": False, "error": "无权操作该公告"}), 403
+    hub_store.mark_announcement_read(conn, ann_id, username=sess.name, display_name=_hub_user_display(sess))
+    unread_left = len(hub_store.list_visible_announcements(conn, username=sess.name, role=role_for_ann, only_unread=True, limit=99))
+    return jsonify({"ok": True, "unread_count": unread_left})
+
+
+@app.get("/announcements/media/images/<fname>")
+def announcement_serve_image(fname: str):
+    if not _self_session() and _auth.effective_mode() == "on":
+        return Response("403 请先登录", 403, mimetype="text/plain; charset=utf-8")
+    p = hub_store.resolve_safe_media_file("images", fname, db_path=app.config.get("HUB_DB"), media_root=app.config.get("HUB_MEDIA_DIR"))
+    if p is None:
+        return Response("404 Not Found", 404, mimetype="text/plain; charset=utf-8")
+    mime = hub_store._IMAGE_MIMES.get(p.suffix.lower(), "application/octet-stream")
+    resp = send_file(str(p), mimetype=mime, conditional=True)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+@app.get("/announcements/media/files/<fname>")
+def announcement_serve_file(fname: str):
+    if not _self_session() and _auth.effective_mode() == "on":
+        return Response("403 请先登录", 403, mimetype="text/plain; charset=utf-8")
+    p = hub_store.resolve_safe_media_file("files", fname, db_path=app.config.get("HUB_DB"), media_root=app.config.get("HUB_MEDIA_DIR"))
+    if p is None:
+        return Response("404 Not Found", 404, mimetype="text/plain; charset=utf-8")
+    orig_name = (request.args.get("name") or p.name).strip()
+    orig_name = re.sub(r"[\r\n\x00/\\]+", "_", orig_name)[:120] or p.name
+    resp = send_file(str(p), as_attachment=True, download_name=orig_name)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+@app.get("/admin/announcements")
+def admin_announcements_page():
+    if not _admin_actor():
+        return Response("403 需要以管理员身份登录", 403, mimetype="text/plain; charset=utf-8")
+    from mhero_auth.roles import ROLES, ROLE_LABEL
+    conn = _hub_db()
+    people, name_map = _active_accounts_directory()
+    items = hub_store.list_all_announcements(conn)
+    for it in items:
+        it["target_label"] = _target_summary(it, name_map)
+        it["status_label"] = {"published": "已发布", "draft": "草稿", "recalled": "已撤回"}.get(it["status"], it["status"])
+    # 严禁在前端 JSON 中暴露手机号字段
+    safe_people = [
+        {"username": p["username"], "display": p["display"], "role": p["role"], "role_label": p["role_label"]}
+        for p in people
+    ]
+    boot_json = json.dumps(
+        {"announcements": items, "people": safe_people},
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
+    resp = Response(
+        render_template(
+            "admin_announcements.html",
+            announcements=items,
+            roles_order=list(ROLES),
+            role_label_map=dict(ROLE_LABEL),
+            people=safe_people,
+            boot_json=boot_json,
+        ),
+        mimetype="text/html",
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/admin/announcements/save")
+def admin_announcements_save():
+    actor = _admin_actor()
+    if not actor:
+        return jsonify({"ok": False, "error": "需要以超级管理员身份登录"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "请求格式无效"}), 400
+    ann_id_raw = data.get("id")
+    ann_id = int(ann_id_raw) if ann_id_raw else None
+    conn = _hub_db()
+    prev = hub_store.get_announcement(conn, ann_id) if ann_id else None
+    author_disp = _safe_display_name(actor.name, actor.display, fallback="超级管理员")
+    try:
+        saved = hub_store.save_announcement(
+            conn,
+            ann_id=ann_id,
+            title=str(data.get("title") or ""),
+            content_html=str(data.get("content_html") or ""),
+            target_type=str(data.get("target_type") or "all"),
+            target_values=data.get("target_values") or [],
+            is_pinned=bool(data.get("is_pinned")),
+            require_popup=bool(data.get("require_popup")),
+            push_feishu=bool(data.get("push_feishu")),
+            attachments=data.get("attachments") or [],
+            author_name=author_disp,
+            status=str(data.get("status") or "published"),
+        )
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+    people, name_map = _active_accounts_directory()
+    pushed_count = 0
+    should_push = (
+        saved["status"] == "published"
+        and saved["push_feishu"]
+        and (prev is None or prev["status"] != "published" or bool(data.get("force_push")))
+    )
+    if should_push:
+        if app.config.get("TESTING") or app.config.get("HEROCLAW_DISPATCHER") is not None:
+            pushed_count = _push_announcement_feishu(saved, people)
+        else:
+            threading.Thread(
+                target=_push_announcement_feishu,
+                args=(dict(saved), list(people)),
+                daemon=True,
+            ).start()
+
+    saved["target_label"] = _target_summary(saved, name_map)
+    saved["status_label"] = {"published": "已发布", "draft": "草稿", "recalled": "已撤回"}.get(saved["status"], saved["status"])
+    verb = "已保存草稿" if saved["status"] == "draft" else ("已更新公告" if ann_id else "公告已发布")
+    return jsonify({"ok": True, "message": verb, "announcement": saved, "pushed_count": pushed_count})
+
+
+@app.post("/admin/announcements/<int:ann_id>/status")
+def admin_announcements_status(ann_id: int):
+    if not _admin_actor():
+        return jsonify({"ok": False, "error": "需要以超级管理员身份登录"}), 403
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "").strip().lower()
+    conn = _hub_db()
+    if action == "delete":
+        deleted = hub_store.delete_announcement(conn, ann_id)
+        if not deleted:
+            return jsonify({"ok": False, "error": "公告不存在"}), 404
+        return jsonify({"ok": True, "message": "公告已删除", "deleted": True})
+    if action == "pin":
+        ann = hub_store.update_announcement_meta(conn, ann_id, is_pinned=bool(data.get("is_pinned")))
+        if ann is None:
+            return jsonify({"ok": False, "error": "公告不存在"}), 404
+        return jsonify({"ok": True, "message": ("已置顶公告" if ann["is_pinned"] else "已取消置顶"), "announcement": ann})
+    if action in ("publish", "recall", "draft"):
+        st_map = {"publish": "published", "recall": "recalled", "draft": "draft"}
+        ann = hub_store.update_announcement_meta(conn, ann_id, status=st_map[action])
+        if ann is None:
+            return jsonify({"ok": False, "error": "公告不存在"}), 404
+        lbl = {"published": "已重新发布公告", "recalled": "已撤回公告", "draft": "已转为草稿"}[ann["status"]]
+        return jsonify({"ok": True, "message": lbl, "announcement": ann})
+    return jsonify({"ok": False, "error": "不支持的操作"}), 400
+
+
+@app.get("/admin/announcements/<int:ann_id>/reads")
+def admin_announcements_reads(ann_id: int):
+    if not _admin_actor():
+        return jsonify({"ok": False, "error": "需要以超级管理员身份登录"}), 403
+    conn = _hub_db()
+    ann = hub_store.get_announcement(conn, ann_id)
+    if ann is None:
+        return jsonify({"ok": False, "error": "公告不存在"}), 404
+    people, name_map = _active_accounts_directory()
+    reads_raw = hub_store.list_announcement_reads(conn, ann_id)
+    read_map = {r["username"].lower(): r for r in reads_raw}
+    read_users = []
+    for r in reads_raw:
+        u = r["username"].lower()
+        disp = _safe_display_name(u, r.get("display_name") or name_map.get(u) or "", fallback="用户")
+        read_users.append({"display": disp, "read_at": r["read_at"]})
+    unread_users = []
+    for p in people:
+        if not hub_store.is_announcement_visible(ann, p["username"], p["role"]):
+            continue
+        if p["username"] not in read_map:
+            unread_users.append({"display": p["display"], "role_label": p["role_label"]})
+    return jsonify({
+        "ok": True,
+        "title": ann["title"],
+        "read_users": read_users,
+        "unread_users": unread_users,
+        "read_count": len(read_users),
+        "unread_count": len(unread_users),
+    })
+
+
+@app.post("/admin/announcements/upload-image")
+def admin_announcements_upload_image():
+    if not _admin_actor():
+        return jsonify({"ok": False, "error": "需要以超级管理员身份登录"}), 403
+    f = request.files.get("file") or request.files.get("image")
+    if f is None:
+        return jsonify({"ok": False, "error": "请选择要上传的图片"}), 400
+    raw = f.read(hub_store.MAX_IMAGE_BYTES + 1)
+    try:
+        saved = hub_store.save_uploaded_image(
+            f.filename or "image.jpg",
+            raw,
+            db_path=app.config.get("HUB_DB"),
+            media_root=app.config.get("HUB_MEDIA_DIR"),
+        )
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, **saved})
+
+
+@app.post("/admin/announcements/upload-attachment")
+def admin_announcements_upload_attachment():
+    if not _admin_actor():
+        return jsonify({"ok": False, "error": "需要以超级管理员身份登录"}), 403
+    f = request.files.get("file") or request.files.get("attachment")
+    if f is None:
+        return jsonify({"ok": False, "error": "请选择要上传的附件"}), 400
+    raw = f.read(hub_store.MAX_ATTACH_BYTES + 1)
+    try:
+        saved = hub_store.save_uploaded_attachment(
+            f.filename or "attachment",
+            raw,
+            db_path=app.config.get("HUB_DB"),
+            media_root=app.config.get("HUB_MEDIA_DIR"),
+        )
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    saved["size_text"] = hub_store.format_file_size(saved["size"])
+    return jsonify({"ok": True, "attachment": saved})
+
+
 @app.get("/healthz")
 def healthz():
     return "ok"
 
 
+@app.get("/status.json")
 @app.get("/api/status")
 def api_status():
     try:
@@ -1539,7 +2699,7 @@ def main() -> int:
     parser.add_argument("--host", default=os.getenv("HUB_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("HUB_PORT", "9004")))
     args = parser.parse_args()
-    print(f"猛士控制台黄页 http://{args.host}:{args.port}")
+    print(f"猛士售后智能管理控制台黄页 http://{args.host}:{args.port}")
     app.run(host=args.host, port=args.port, debug=False, use_reloader=False)
     return 0
 

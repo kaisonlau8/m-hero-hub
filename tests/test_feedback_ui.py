@@ -78,9 +78,8 @@ def test_index_spins_before_probe_and_keeps_cards(monkeypatch):
     assert calls == ["probe"]
     assert "NSS 问卷提醒" in body.decode()
     assert "事故车提醒" in body.decode()
-    assert b'id="hub-refresh"' in body
-    assert "服务状态刷新失败，请稍后重试".encode() in body
-    assert "服务状态已更新".encode() in body
+    assert b'id="hub-refresh"' not in body
+    assert b"/status.json" in body
     assert b"data-ant-upload" in body or b"ant-progress-bg" in body
     assert b"ant-message" in body
 
@@ -144,7 +143,7 @@ def test_accounts_stream_snapshot_after_shell(monkeypatch):
     assert events == ["snapshot", "audit"]
     assert 'id="acct-table"' in body
     assert "创建（下一步确认）" in body
-    assert "操作已完成" in body
+    assert "MheroFeedback" in body
     assert "alice" in body
     assert "暂未启用访问拦截" not in body
     assert "写入审计记录" not in body

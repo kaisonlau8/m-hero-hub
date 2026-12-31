@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}权限与账号管理 · 猛士服务运营{% endblock %}
+{% block title %}权限与账号管理 · 猛士售后智能管理{% endblock %}
 {% block crumb %}权限与账号管理{% endblock %}
 {% block page_id %}accounts{% endblock %}
 {% block spin_tip %}正在加载账号…{% endblock %}
@@ -180,13 +180,15 @@
   }
 </style>
 
-<header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页"
-        {% if msg %}data-af-toast="success"{% endif %} data-af-toast-text="操作已完成">
+<header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页">
   <div class="ant-page-header-heading">
     <h1>权限与账号管理</h1>
   </div>
   {% if configured %}
-  <div class="ant-page-header-actions">
+  <div class="ant-page-header-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="ant-btn" href="/admin/access-requests">
+      <svg class="ai" aria-hidden="true"><use href="#i-audit"/></svg>权限审批{% if hub_pending_access_count %}（{{ hub_pending_access_count }}）{% endif %}
+    </a>
     <button type="button" class="ant-btn ant-btn-primary" id="btn-open-create-account">
       <svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>新建账号
     </button>
@@ -194,8 +196,8 @@
   {% endif %}
 </header>
 
-{% if msg %}<div class="ant-alert ant-alert-success ant-mb-4" role="status"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
-{% if err %}<div class="ant-alert ant-alert-error ant-mb-4" id="flash-err"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ err }}</div></div>{% endif %}
+{% if msg %}<div class="ant-alert ant-alert-success ant-alert-toast-auto" id="flash-ok" role="status"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-check-circle"/></svg></span><div class="ant-alert-content">{{ msg }}</div></div>{% endif %}
+{% if err %}<div class="ant-alert ant-alert-error ant-alert-toast-auto" id="flash-err"><span class="ant-alert-icon"><svg class="ai" aria-hidden="true"><use href="#i-close-circle"/></svg></span><div class="ant-alert-content">{{ err }}</div></div>{% endif %}
 
 {% if not configured %}
 <div class="ant-card"><div class="ant-card-body">

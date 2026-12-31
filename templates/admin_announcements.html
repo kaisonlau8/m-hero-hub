@@ -1,0 +1,885 @@
+{% extends "base.html" %}
+{% block title %}公告管理 · 猛士售后智能管理{% endblock %}
+{% block page_id %}admin-announcements{% endblock %}
+{% block spin_tip %}正在加载公告管理…{% endblock %}
+{% block body %}
+<style>
+  .anm-ops { display: inline-flex; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+  .anm-modal-mask {
+    position: fixed; inset: 0; z-index: 1150;
+    background: var(--color-overlay, rgba(15, 23, 42, .45));
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .anm-modal-mask[hidden] { display: none !important; }
+  .anm-modal-box {
+    width: min(920px, 100%); max-height: 92vh;
+    background: var(--ant-color-bg-container, #fff);
+    border: 1px solid var(--ant-color-split);
+    border-radius: 18px; box-shadow: var(--shadow-lg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .anm-modal-box.is-sm { width: min(620px, 100%); }
+  .anm-modal-hd {
+    padding: 18px 24px; border-bottom: 1px solid var(--ant-color-split);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+  }
+  .anm-modal-hd h3 { margin: 0; font-size: 17px; font-weight: 600; }
+  .anm-modal-bd {
+    padding: 24px; flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    overscroll-behavior: contain; display: flex; flex-direction: column; gap: 16px;
+  }
+  .anm-modal-ft {
+    padding: 16px 24px; border-top: 1px solid var(--ant-color-split);
+    background: var(--color-background-secondary-default);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; flex-wrap: wrap;
+  }
+
+  .anm-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .anm-field > label { font-size: 13px; font-weight: 600; color: var(--color-text-primary); }
+  .anm-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .anm-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 34px; padding: 4px 12px; border-radius: 10px;
+    border: 1px solid var(--ant-color-border); background: var(--ant-color-bg-container);
+    font-size: 13px; cursor: pointer; user-select: none;
+  }
+  .anm-chip:has(input:checked) {
+    border-color: var(--ant-primary); background: var(--color-pill-tab-blue-selected-background);
+    color: var(--color-button-ghost-foreground); font-weight: 600;
+  }
+  .anm-chip input { width: 15px; height: 15px; margin: 0; accent-color: var(--ant-primary); }
+
+  /* 人员多选器（零手机号） */
+  .anm-people-box {
+    border: 1px solid var(--ant-color-split); border-radius: 12px;
+    padding: 12px; background: var(--color-background-secondary-default);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .anm-people-list {
+    max-height: 180px; overflow-y: auto; background: var(--ant-color-bg-container);
+    border: 1px solid var(--ant-color-split); border-radius: 10px; padding: 6px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px;
+  }
+  .anm-person-item {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px;
+    font-size: 13px; cursor: pointer;
+  }
+  .anm-person-item[hidden] { display: none !important; }
+  .anm-person-item input { width: 15px; height: 15px; margin: 0; accent-color: var(--ant-primary); }
+
+  /* 原生富文本编辑器（零外部 CDN） */
+  .rte-shell {
+    border: 1px solid var(--ant-color-border); border-radius: 12px; overflow: hidden;
+    background: var(--ant-color-bg-container);
+  }
+  .rte-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+    padding: 8px 10px; border-bottom: 1px solid var(--ant-color-split);
+    background: var(--color-background-secondary-default);
+  }
+  .rte-sep { width: 1px; height: 20px; background: var(--ant-color-split); margin: 0 3px; }
+  .rte-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    min-width: 30px; height: 30px; padding: 0 8px;
+    border: 1px solid transparent; border-radius: 7px;
+    background: transparent; color: var(--color-text-primary);
+    font-size: 12.5px; font-weight: 600; cursor: pointer; line-height: 1.35;
+  }
+  @media (hover: hover) {
+    .rte-btn:hover { background: var(--color-dropdown-item-hover-background); border-color: var(--ant-color-border); }
+  }
+  .rte-btn.is-active { background: var(--color-pill-tab-blue-selected-background); color: var(--color-button-ghost-foreground); border-color: var(--ant-primary); }
+  .rte-select {
+    height: 30px; padding: 2px 32px 2px 8px !important; font-size: 12.5px !important; line-height: 20px !important;
+    width: auto !important;
+  }
+  .rte-color-lbl {
+    display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px;
+    border-radius: 7px; font-size: 12px; color: var(--color-text-primary); cursor: pointer;
+  }
+  .rte-color-lbl input[type="color"] { width: 18px; height: 18px; border: 0; padding: 0; background: transparent; cursor: pointer; }
+  .rte-editor {
+    min-height: 240px; max-height: 420px; overflow-y: auto; padding: 16px 18px;
+    font-size: 14.5px; line-height: 1.7; color: var(--color-text-primary); outline: none;
+  }
+  .rte-editor.is-dragover { background: #eff6ff; outline: 2px dashed var(--ant-primary); outline-offset: -4px; }
+  .rte-editor img { max-width: 100%; height: auto; border-radius: 8px; margin: 6px 0; }
+  .rte-editor table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+  .rte-editor th, .rte-editor td { border: 1px solid var(--ant-color-split); padding: 6px 10px; min-width: 60px; }
+  .rte-editor blockquote { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--color-background-secondary-default); border: 1px solid var(--ant-color-split); color: #475569; }
+  .rte-preview {
+    min-height: 240px; max-height: 420px; overflow-y: auto; padding: 16px 18px;
+    font-size: 14.5px; line-height: 1.7; background: #ffffff;
+  }
+  .rte-preview[hidden], .rte-editor[hidden] { display: none !important; }
+  .rte-img-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; border-top: 1px solid var(--ant-color-split);
+    background: var(--color-background-secondary-default); font-size: 12.5px; color: #475569;
+  }
+
+  /* 附件列表 */
+  .anm-att-list { display: flex; flex-direction: column; gap: 8px; }
+  .anm-att-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 12px; border-radius: 10px;
+    background: var(--color-background-secondary-default); border: 1px solid var(--ant-color-split);
+    font-size: 13px;
+  }
+  .anm-reads-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 640px) { .anm-reads-grid { grid-template-columns: 1fr; } }
+  .anm-reads-col {
+    border: 1px solid var(--ant-color-split); border-radius: 12px; padding: 12px 14px;
+    max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+  }
+</style>
+
+<header class="ant-page-header" data-ds-back="/" data-ds-back-label="首页">
+  <div class="ant-page-header-heading">
+    <h1>公告管理</h1>
+  </div>
+  <div class="ant-page-header-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="ant-btn" href="/announcements">预览公告中心</a>
+    <button type="button" class="ant-btn ant-btn-primary" id="btn-new-ann"><svg class="ai" aria-hidden="true"><use href="#i-plus"/></svg>发布新公告</button>
+  </div>
+</header>
+
+<section class="ant-card ant-mb-4">
+  <div class="ant-card-body">
+    <div class="tw ant-table-wrap ant-table-wrap-cards">
+      <table class="ant-table ant-table-cards" id="anm-table" data-ds-primary>
+        <thead>
+          <tr>
+            <th data-card-title>公告标题</th>
+            <th>发送对象</th>
+            <th>状态</th>
+            <th>阅读进度</th>
+            <th>更新时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="anm-tbody">
+          {% for a in announcements %}
+          <tr data-ann-id="{{ a.id }}">
+            <td data-label="公告标题">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                {% if a.is_pinned %}<span class="ant-tag ant-tag-processing">置顶</span>{% endif %}
+                {% if a.require_popup %}<span class="ant-tag ant-tag-warning">弹窗</span>{% endif %}
+                <a href="/announcements/{{ a.id }}" style="font-weight:600;color:var(--color-text-primary)">{{ a.title }}</a>
+                {% if a.attachments %}<span class="ant-tag">附件 {{ a.attachments|length }}</span>{% endif %}
+              </div>
+            </td>
+            <td data-label="发送对象">{{ a.target_label }}</td>
+            <td data-label="状态">
+              <span class="ant-tag {{ 'ant-tag-success' if a.status == 'published' else ('ant-tag-warning' if a.status == 'draft' else 'ant-tag-error') }}">{{ a.status_label }}</span>
+            </td>
+            <td data-label="阅读进度">
+              <button type="button" class="ant-btn ant-btn-sm js-anm-reads" data-id="{{ a.id }}">已读 {{ a.read_count }} 人</button>
+            </td>
+            <td data-label="更新时间" style="white-space:nowrap">{{ a.updated_at }}</td>
+            <td data-label="操作">
+              <div class="anm-ops">
+                <button type="button" class="ant-btn ant-btn-sm js-anm-edit" data-id="{{ a.id }}">编辑</button>
+                <button type="button" class="ant-btn ant-btn-sm js-anm-pin" data-id="{{ a.id }}" data-pinned="{{ '1' if a.is_pinned else '0' }}">{{ '取消置顶' if a.is_pinned else '置顶' }}</button>
+                {% if a.status == 'published' %}
+                <button type="button" class="ant-btn ant-btn-sm js-anm-status" data-id="{{ a.id }}" data-action="recall">撤回</button>
+                {% else %}
+                <button type="button" class="ant-btn ant-btn-sm ant-btn-primary js-anm-status" data-id="{{ a.id }}" data-action="publish">发布</button>
+                {% endif %}
+                <button type="button" class="ant-btn ant-btn-sm ant-btn-danger js-anm-delete" data-id="{{ a.id }}" data-title="{{ a.title }}">删除</button>
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr id="anm-empty-row"><td colspan="6" style="text-align:center;color:#475569;padding:28px 0">暂无公告，点击右上角「发布新公告」创建第一条公告</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+{# ---- 公告富文本编辑弹窗 ---- #}
+<div class="anm-modal-mask" id="anm-editor-modal" role="dialog" aria-modal="true" aria-labelledby="anm-ed-title" hidden>
+  <div class="anm-modal-box">
+    <div class="anm-modal-hd">
+      <h3 id="anm-ed-title">发布新公告</h3>
+      <button type="button" class="ds-close" id="anm-ed-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="anm-modal-bd">
+      <input type="hidden" id="anm-id" value="">
+      <div class="anm-field">
+        <label for="anm-title">公告标题 *</label>
+        <input type="text" id="anm-title" class="ant-input" maxlength="160" placeholder="请输入简洁明确的公告标题">
+      </div>
+
+      <div class="anm-field">
+        <label>发送对象 *</label>
+        <div class="anm-row" id="anm-target-radios">
+          <label class="anm-chip"><input type="radio" name="target_type" value="all" checked><span>全体人员</span></label>
+          <label class="anm-chip"><input type="radio" name="target_type" value="roles"><span>指定用户群体</span></label>
+          <label class="anm-chip"><input type="radio" name="target_type" value="users"><span>单个 / 指定人员</span></label>
+        </div>
+      </div>
+
+      <div class="anm-field" id="anm-roles-box" hidden>
+        <label>选择接收群体（可多选）</label>
+        <div class="anm-row">
+          {% for rk in roles_order %}
+          <label class="anm-chip"><input type="checkbox" class="js-anm-role-cb" value="{{ rk }}"><span>{{ role_label_map[rk] }}</span></label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="anm-field" id="anm-users-box" hidden>
+        <label>选择指定接收人员（实名检索，可多选）</label>
+        <div class="anm-people-box">
+          <input type="search" id="anm-people-search" class="ant-input" placeholder="输入人员姓名或群体筛选…" autocomplete="off">
+          <div class="anm-people-list" id="anm-people-list">
+            {% for p in people %}
+            <label class="anm-person-item" data-hay="{{ (p.display ~ ' ' ~ p.role_label)|lower }}">
+              <input type="checkbox" class="js-anm-user-cb" value="{{ p.username }}">
+              <span>{{ p.display }}</span>
+              <span style="font-size:11.5px;color:#475569;margin-left:auto">{{ p.role_label }}</span>
+            </label>
+            {% else %}
+            <div style="font-size:13px;color:#475569;padding:8px">暂无可选人员</div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+
+      <div class="anm-field">
+        <label>发布选项</label>
+        <div class="anm-row">
+          <label class="anm-chip"><input type="checkbox" id="anm-pinned"><span>置顶展示</span></label>
+          <label class="anm-chip"><input type="checkbox" id="anm-popup"><span>首页弹窗提醒</span></label>
+          <label class="anm-chip"><input type="checkbox" id="anm-feishu"><span>同步推送飞书公告</span></label>
+        </div>
+      </div>
+
+      <div class="anm-field">
+        <label>公告正文（支持富文本排版、粘贴截图自动压缩与拖拽图片）</label>
+        <div class="rte-shell">
+          <div class="rte-toolbar" id="rte-toolbar" role="toolbar" aria-label="富文本工具栏">
+            <select class="ant-select rte-select" id="rte-block" aria-label="段落格式">
+              <option value="P">正文</option>
+              <option value="H2">大标题 H2</option>
+              <option value="H3">小标题 H3</option>
+            </select>
+            <span class="rte-sep"></span>
+            <button type="button" class="rte-btn" data-cmd="bold" title="加粗"><strong>B</strong></button>
+            <button type="button" class="rte-btn" data-cmd="italic" title="斜体"><em>I</em></button>
+            <button type="button" class="rte-btn" data-cmd="underline" title="下划线"><u>U</u></button>
+            <button type="button" class="rte-btn" data-cmd="strikeThrough" title="删除线"><s>S</s></button>
+            <span class="rte-sep"></span>
+            <label class="rte-color-lbl" title="文字颜色"><span>字色</span><input type="color" id="rte-forecolor" value="#171717"></label>
+            <label class="rte-color-lbl" title="背景高亮"><span>高亮</span><input type="color" id="rte-hilite" value="#fef08a"></label>
+            <span class="rte-sep"></span>
+            <button type="button" class="rte-btn" data-cmd="insertUnorderedList" title="无序列表"><svg class="ai" aria-hidden="true"><use href="#i-unordered-list"/></svg></button>
+            <button type="button" class="rte-btn" data-cmd="insertOrderedList" title="有序列表">1.</button>
+            <button type="button" class="rte-btn" data-cmd="justifyLeft" title="左对齐">左</button>
+            <button type="button" class="rte-btn" data-cmd="justifyCenter" title="居中">中</button>
+            <button type="button" class="rte-btn" data-cmd="justifyRight" title="右对齐">右</button>
+            <span class="rte-sep"></span>
+            <button type="button" class="rte-btn" id="rte-quote" title="引用块">引用</button>
+            <button type="button" class="rte-btn" data-cmd="insertHorizontalRule" title="分割线">分割线</button>
+            <button type="button" class="rte-btn" id="rte-link" title="插入超链接"><svg class="ai" aria-hidden="true"><use href="#i-link"/></svg>链接</button>
+            <button type="button" class="rte-btn" id="rte-table" title="插入表格"><svg class="ai" aria-hidden="true"><use href="#i-table"/></svg>表格</button>
+            <button type="button" class="rte-btn" id="rte-image-btn" title="插入图片"><svg class="ai" aria-hidden="true"><use href="#i-upload"/></svg>插图</button>
+            <span class="rte-sep"></span>
+            <button type="button" class="rte-btn" data-cmd="undo" title="撤销"><svg class="ai" aria-hidden="true"><use href="#i-undo"/></svg></button>
+            <button type="button" class="rte-btn" data-cmd="redo" title="重做">重做</button>
+            <button type="button" class="rte-btn" data-cmd="removeFormat" title="清除格式">清除</button>
+            <button type="button" class="rte-btn" id="rte-preview-toggle" style="margin-left:auto"><svg class="ai" aria-hidden="true"><use href="#i-eye"/></svg>预览</button>
+          </div>
+          <div class="rte-editor" id="rte-editor" contenteditable="true" spellcheck="false" aria-label="公告正文编辑区"></div>
+          <div class="rte-preview" id="rte-preview" hidden></div>
+          <div class="rte-img-bar">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <label for="rte-img-quality" style="font-weight:600;color:var(--color-text-primary)">图片上传压缩：</label>
+              <select class="ant-select rte-select" id="rte-img-quality">
+                <option value="hd" selected>高清压缩（max 1600px / 82%）</option>
+                <option value="std">标准压缩（max 1200px / 75%）</option>
+                <option value="orig">原图直传</option>
+              </select>
+            </div>
+            <span id="rte-img-status">支持点击插图、拖拽图片或 Ctrl+V / Cmd+V 直接粘贴截图</span>
+          </div>
+        </div>
+        <input type="file" id="rte-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+      </div>
+
+      <div class="anm-field">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <label>公告附件（支持 PDF / Excel / Word / PPT / ZIP / TXT / 图片，单个 ≤30MB）</label>
+          <button type="button" class="ant-btn ant-btn-sm" id="anm-att-btn"><svg class="ai" aria-hidden="true"><use href="#i-upload"/></svg>添加附件</button>
+        </div>
+        <input type="file" id="anm-att-input" multiple accept=".pdf,.xlsx,.xls,.csv,.docx,.doc,.pptx,.ppt,.zip,.txt,.png,.jpg,.jpeg,.webp" hidden>
+        <div class="anm-att-list" id="anm-att-list"></div>
+      </div>
+    </div>
+    <div class="anm-modal-ft">
+      <button type="button" class="ant-btn" id="anm-ed-cancel">取消</button>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="ant-btn" id="anm-save-draft">保存草稿</button>
+        <button type="button" class="ant-btn ant-btn-primary" id="anm-save-publish">立即发布</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ---- 已读 / 未读人员统计弹窗（实名展示，零手机号） ---- #}
+<div class="anm-modal-mask" id="anm-reads-modal" role="dialog" aria-modal="true" aria-labelledby="anm-reads-title" hidden>
+  <div class="anm-modal-box is-sm">
+    <div class="anm-modal-hd">
+      <h3 id="anm-reads-title">阅读统计</h3>
+      <button type="button" class="ds-close" id="anm-reads-close" aria-label="关闭"><svg class="ai" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="anm-modal-bd">
+      <div class="anm-reads-grid">
+        <div class="anm-reads-col">
+          <strong id="anm-read-hd" style="color:#15803d">已读人员（0）</strong>
+          <div id="anm-read-list" style="display:flex;flex-direction:column;gap:6px;font-size:13px"></div>
+        </div>
+        <div class="anm-reads-col">
+          <strong id="anm-unread-hd" style="color:#b45309">未读人员（0）</strong>
+          <div id="anm-unread-list" style="display:flex;flex-direction:column;gap:6px;font-size:13px"></div>
+        </div>
+      </div>
+    </div>
+    <div class="anm-modal-ft" style="justify-content:flex-end">
+      <button type="button" class="ant-btn ant-btn-primary" id="anm-reads-ok">关闭</button>
+    </div>
+  </div>
+</div>
+
+<script id="anm-boot-data" type="application/json">{{ boot_json|safe }}</script>
+{% endblock %}
+
+{% block tail %}
+<script>
+(function () {
+  var boot = { announcements: [], people: [] };
+  try { boot = JSON.parse((document.getElementById('anm-boot-data') || {}).textContent || '{}'); } catch (_) {}
+  var annMap = {};
+  (boot.announcements || []).forEach(function (a) { annMap[String(a.id)] = a; });
+
+  var edModal = document.getElementById('anm-editor-modal');
+  var edTitleHdr = document.getElementById('anm-ed-title');
+  var idInp = document.getElementById('anm-id');
+  var titleInp = document.getElementById('anm-title');
+  var rolesBox = document.getElementById('anm-roles-box');
+  var usersBox = document.getElementById('anm-users-box');
+  var pinnedCb = document.getElementById('anm-pinned');
+  var popupCb = document.getElementById('anm-popup');
+  var feishuCb = document.getElementById('anm-feishu');
+  var editorEl = document.getElementById('rte-editor');
+  var previewEl = document.getElementById('rte-preview');
+  var previewBtn = document.getElementById('rte-preview-toggle');
+  var imgQualitySel = document.getElementById('rte-img-quality');
+  var imgStatusEl = document.getElementById('rte-img-status');
+  var imgInput = document.getElementById('rte-image-input');
+  var attInput = document.getElementById('anm-att-input');
+  var attListEl = document.getElementById('anm-att-list');
+  var curAttachments = [];
+  var previewMode = false;
+
+  function toast(msg, type) {
+    if (window.MheroFeedback && MheroFeedback.toast) MheroFeedback.toast(msg, type || 'info');
+  }
+  function fmtBytes(n) {
+    n = Number(n || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+  function openMask(el) { if (el) { el.hidden = false; document.body.style.overflow = 'hidden'; } }
+  function closeMask(el) { if (el) { el.hidden = true; document.body.style.overflow = ''; } }
+
+  function syncTargetUI() {
+    var checked = document.querySelector('#anm-target-radios input[name="target_type"]:checked');
+    var val = checked ? checked.value : 'all';
+    if (rolesBox) rolesBox.hidden = (val !== 'roles');
+    if (usersBox) usersBox.hidden = (val !== 'users');
+  }
+  document.querySelectorAll('#anm-target-radios input[name="target_type"]').forEach(function (r) {
+    r.addEventListener('change', syncTargetUI);
+  });
+
+  var peopleSearch = document.getElementById('anm-people-search');
+  if (peopleSearch) {
+    peopleSearch.addEventListener('input', function () {
+      var kw = (peopleSearch.value || '').trim().toLowerCase();
+      document.querySelectorAll('#anm-people-list .anm-person-item').forEach(function (el) {
+        var hay = el.getAttribute('data-hay') || '';
+        el.hidden = !!(kw && hay.indexOf(kw) === -1);
+      });
+    });
+  }
+
+  function renderAttachments() {
+    if (!attListEl) return;
+    attListEl.innerHTML = '';
+    curAttachments.forEach(function (att, idx) {
+      var row = document.createElement('div');
+      row.className = 'anm-att-row';
+      var left = document.createElement('span');
+      left.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      left.textContent = (att.original_name || att.stored_name) + '（' + (att.size_text || fmtBytes(att.size)) + '）';
+      var rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'ant-btn ant-btn-sm ant-btn-danger';
+      rm.textContent = '移除';
+      rm.addEventListener('click', function () {
+        curAttachments.splice(idx, 1);
+        renderAttachments();
+      });
+      row.appendChild(left);
+      row.appendChild(rm);
+      attListEl.appendChild(row);
+    });
+  }
+
+  function resetEditor(ann) {
+    previewMode = false;
+    if (editorEl) editorEl.hidden = false;
+    if (previewEl) previewEl.hidden = true;
+    if (previewBtn) previewBtn.classList.remove('is-active');
+    if (edTitleHdr) edTitleHdr.textContent = ann ? '编辑公告' : '发布新公告';
+    if (idInp) idInp.value = ann ? String(ann.id) : '';
+    if (titleInp) titleInp.value = ann ? (ann.title || '') : '';
+    var ttype = (ann && ann.target_type) || 'all';
+    document.querySelectorAll('#anm-target-radios input[name="target_type"]').forEach(function (r) {
+      r.checked = (r.value === ttype);
+    });
+    var tvals = (ann && ann.target_values) || [];
+    var tset = {};
+    tvals.forEach(function (v) { tset[String(v).toLowerCase()] = true; });
+    document.querySelectorAll('.js-anm-role-cb').forEach(function (cb) { cb.checked = (ttype === 'roles' && !!tset[cb.value.toLowerCase()]); });
+    document.querySelectorAll('.js-anm-user-cb').forEach(function (cb) { cb.checked = (ttype === 'users' && !!tset[cb.value.toLowerCase()]); });
+    syncTargetUI();
+    if (pinnedCb) pinnedCb.checked = !!(ann && ann.is_pinned);
+    if (popupCb) popupCb.checked = !!(ann && ann.require_popup);
+    if (feishuCb) feishuCb.checked = ann ? !!ann.push_feishu : true;
+    if (editorEl) editorEl.innerHTML = ann ? (ann.content_html || '') : '<p><br></p>';
+    curAttachments = ann && Array.isArray(ann.attachments) ? ann.attachments.slice() : [];
+    renderAttachments();
+  }
+
+  // ---- Canvas 自动图片压缩 + 上传 ----
+  async function compressImageFile(file, mode) {
+    if (mode === 'orig' || file.type === 'image/gif') {
+      return { blob: file, name: file.name || 'image.png' };
+    }
+    var maxDim = mode === 'std' ? 1200 : 1600;
+    var quality = mode === 'std' ? 0.75 : 0.82;
+    return await new Promise(function (resolve) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, w);
+          canvas.height = Math.max(1, h);
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(function (blob) {
+            if (!blob || blob.size >= file.size) {
+              resolve({ blob: file, name: file.name || 'image.jpg' });
+            } else {
+              var base = (file.name || 'image').replace(/\.[^.]+$/, '');
+              resolve({ blob: blob, name: base + '.jpg' });
+            }
+          }, 'image/jpeg', quality);
+        };
+        img.onerror = function () { resolve({ blob: file, name: file.name || 'image.png' }); };
+        img.src = reader.result;
+      };
+      reader.onerror = function () { resolve({ blob: file, name: file.name || 'image.png' }); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleImageUpload(file) {
+    if (!file || !file.type || file.type.indexOf('image/') !== 0) {
+      toast('请选择图片文件（PNG/JPG/WEBP/GIF）', 'error');
+      return;
+    }
+    var origSize = file.size || 0;
+    var mode = imgQualitySel ? imgQualitySel.value : 'hd';
+    if (imgStatusEl) imgStatusEl.textContent = '正在压缩并上传图片…';
+    try {
+      var resPack = await compressImageFile(file, mode);
+      var fd = new FormData();
+      fd.append('file', resPack.blob, resPack.name);
+      var r = await fetch('/admin/announcements/upload-image', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json' },
+        body: fd
+      });
+      var data = await r.json();
+      if (!r.ok || !data.ok) throw new Error(data.error || '图片上传失败');
+      if (editorEl) {
+        editorEl.focus();
+        document.execCommand('insertHTML', false, '<p><img src="' + data.url + '" alt="公告配图"></p>');
+      }
+      var delta = fmtBytes(origSize) + ' → ' + fmtBytes(data.size);
+      if (imgStatusEl) imgStatusEl.textContent = '最近上传：' + delta;
+      toast('图片已上传（' + delta + '）', 'success');
+    } catch (err) {
+      if (imgStatusEl) imgStatusEl.textContent = '支持点击插图、拖拽图片或 Ctrl+V / Cmd+V 直接粘贴截图';
+      toast(err.message || '图片上传失败', 'error');
+    }
+  }
+
+  // ---- 富文本工具栏命令 ----
+  var toolbar = document.getElementById('rte-toolbar');
+  if (toolbar) {
+    toolbar.addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-cmd]');
+      if (!btn || !editorEl) return;
+      editorEl.focus();
+      document.execCommand(btn.getAttribute('data-cmd'), false, null);
+    });
+  }
+  var blockSel = document.getElementById('rte-block');
+  if (blockSel) {
+    blockSel.addEventListener('change', function () {
+      if (!editorEl) return;
+      editorEl.focus();
+      document.execCommand('formatBlock', false, blockSel.value);
+    });
+  }
+  var foreInp = document.getElementById('rte-forecolor');
+  if (foreInp) {
+    foreInp.addEventListener('input', function () {
+      if (!editorEl) return;
+      editorEl.focus();
+      document.execCommand('foreColor', false, foreInp.value);
+    });
+  }
+  var hiInp = document.getElementById('rte-hilite');
+  if (hiInp) {
+    hiInp.addEventListener('input', function () {
+      if (!editorEl) return;
+      editorEl.focus();
+      document.execCommand('hiliteColor', false, hiInp.value);
+    });
+  }
+  var quoteBtn = document.getElementById('rte-quote');
+  if (quoteBtn) {
+    quoteBtn.addEventListener('click', function () {
+      if (!editorEl) return;
+      editorEl.focus();
+      document.execCommand('formatBlock', false, 'BLOCKQUOTE');
+    });
+  }
+  var linkBtn = document.getElementById('rte-link');
+  if (linkBtn) {
+    linkBtn.addEventListener('click', function () {
+      if (!editorEl) return;
+      var url = window.prompt('请输入链接地址（需以 https://、http:// 或 / 开头）：', 'https://');
+      if (!url) return;
+      url = url.trim();
+      if (!/^(https?:\/\/|\/)/i.test(url)) { toast('链接地址格式不正确', 'error'); return; }
+      editorEl.focus();
+      document.execCommand('createLink', false, url);
+    });
+  }
+  var tableBtn = document.getElementById('rte-table');
+  if (tableBtn) {
+    tableBtn.addEventListener('click', function () {
+      if (!editorEl) return;
+      var spec = window.prompt('请输入表格行列数（如 3x3）：', '3x3');
+      if (!spec) return;
+      var m = spec.trim().match(/^(\d+)\s*[xX×*]\s*(\d+)$/);
+      var rows = m ? Math.max(1, Math.min(12, parseInt(m[1], 10))) : 3;
+      var cols = m ? Math.max(1, Math.min(8, parseInt(m[2], 10))) : 3;
+      var html = '<table><thead><tr>';
+      for (var c = 0; c < cols; c++) html += '<th>表头 ' + (c + 1) + '</th>';
+      html += '</tr></thead><tbody>';
+      for (var r = 1; r < rows; r++) {
+        html += '<tr>';
+        for (var c2 = 0; c2 < cols; c2++) html += '<td>&nbsp;</td>';
+        html += '</tr>';
+      }
+      html += '</tbody></table><p><br></p>';
+      editorEl.focus();
+      document.execCommand('insertHTML', false, html);
+    });
+  }
+  var imgBtn = document.getElementById('rte-image-btn');
+  if (imgBtn && imgInput) {
+    imgBtn.addEventListener('click', function () { imgInput.value = ''; imgInput.click(); });
+    imgInput.addEventListener('change', function () {
+      if (imgInput.files && imgInput.files[0]) handleImageUpload(imgInput.files[0]);
+    });
+  }
+  if (editorEl) {
+    editorEl.addEventListener('paste', function (e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          e.preventDefault();
+          var f = items[i].getAsFile();
+          if (f) handleImageUpload(f);
+          return;
+        }
+      }
+    });
+    editorEl.addEventListener('dragover', function (e) { e.preventDefault(); editorEl.classList.add('is-dragover'); });
+    editorEl.addEventListener('dragleave', function () { editorEl.classList.remove('is-dragover'); });
+    editorEl.addEventListener('drop', function (e) {
+      editorEl.classList.remove('is-dragover');
+      var files = (e.dataTransfer && e.dataTransfer.files) || [];
+      if (files.length && files[0].type && files[0].type.indexOf('image/') === 0) {
+        e.preventDefault();
+        handleImageUpload(files[0]);
+      }
+    });
+  }
+  if (previewBtn) {
+    previewBtn.addEventListener('click', function () {
+      previewMode = !previewMode;
+      if (previewMode) {
+        if (previewEl) { previewEl.innerHTML = editorEl ? editorEl.innerHTML : ''; previewEl.hidden = false; }
+        if (editorEl) editorEl.hidden = true;
+        previewBtn.classList.add('is-active');
+      } else {
+        if (previewEl) previewEl.hidden = true;
+        if (editorEl) editorEl.hidden = false;
+        previewBtn.classList.remove('is-active');
+      }
+    });
+  }
+
+  // ---- 多附件上传 ----
+  var attBtn = document.getElementById('anm-att-btn');
+  if (attBtn && attInput) {
+    attBtn.addEventListener('click', function () { attInput.value = ''; attInput.click(); });
+    attInput.addEventListener('change', async function () {
+      var files = Array.prototype.slice.call(attInput.files || []);
+      for (var i = 0; i < files.length; i++) {
+        var fd = new FormData();
+        fd.append('file', files[i]);
+        try {
+          var r = await fetch('/admin/announcements/upload-attachment', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json' },
+            body: fd
+          });
+          var data = await r.json();
+          if (!r.ok || !data.ok) throw new Error(data.error || '附件上传失败');
+          curAttachments.push(data.attachment);
+          renderAttachments();
+          toast('附件已上传：' + (data.attachment.original_name || ''), 'success');
+        } catch (err) {
+          toast(err.message || '附件上传失败', 'error');
+        }
+      }
+    });
+  }
+
+  // ---- 保存 / 发布公告 ----
+  async function saveAnnouncement(statusVal) {
+    var title = (titleInp ? titleInp.value : '').trim();
+    if (!title) { toast('请输入公告标题', 'error'); if (titleInp) titleInp.focus(); return; }
+    var checked = document.querySelector('#anm-target-radios input[name="target_type"]:checked');
+    var ttype = checked ? checked.value : 'all';
+    var tvals = [];
+    if (ttype === 'roles') {
+      document.querySelectorAll('.js-anm-role-cb:checked').forEach(function (cb) { tvals.push(cb.value); });
+      if (!tvals.length) { toast('请至少选择一个用户群体', 'error'); return; }
+    } else if (ttype === 'users') {
+      document.querySelectorAll('.js-anm-user-cb:checked').forEach(function (cb) { tvals.push(cb.value); });
+      if (!tvals.length) { toast('请至少选择一名指定接收人员', 'error'); return; }
+    }
+    var btnDraft = document.getElementById('anm-save-draft');
+    var btnPub = document.getElementById('anm-save-publish');
+    if (btnDraft) btnDraft.disabled = true;
+    if (btnPub) btnPub.disabled = true;
+    try {
+      var r = await fetch('/admin/announcements/save', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({
+          id: idInp && idInp.value ? parseInt(idInp.value, 10) : null,
+          title: title,
+          content_html: editorEl ? editorEl.innerHTML : '',
+          target_type: ttype,
+          target_values: tvals,
+          is_pinned: !!(pinnedCb && pinnedCb.checked),
+          require_popup: !!(popupCb && popupCb.checked),
+          push_feishu: !!(feishuCb && feishuCb.checked),
+          attachments: curAttachments,
+          status: statusVal
+        })
+      });
+      var data = await r.json();
+      if (!r.ok || !data.ok) throw new Error(data.error || '保存失败');
+      closeMask(edModal);
+      if (window.MheroFeedback && MheroFeedback.flash) MheroFeedback.flash('success', data.message || '公告已保存');
+      window.location.reload();
+    } catch (err) {
+      toast(err.message || '保存失败', 'error');
+    } finally {
+      if (btnDraft) btnDraft.disabled = false;
+      if (btnPub) btnPub.disabled = false;
+    }
+  }
+
+  var btnNew = document.getElementById('btn-new-ann');
+  if (btnNew) btnNew.addEventListener('click', function () { resetEditor(null); openMask(edModal); });
+  ['anm-ed-close', 'anm-ed-cancel'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('click', function () { closeMask(edModal); });
+  });
+  var btnDraft = document.getElementById('anm-save-draft');
+  var btnPub = document.getElementById('anm-save-publish');
+  if (btnDraft) btnDraft.addEventListener('click', function () { saveAnnouncement('draft'); });
+  if (btnPub) btnPub.addEventListener('click', function () { saveAnnouncement('published'); });
+
+  // ---- 行内操作（编辑 / 置顶 / 撤回 / 删除 / 阅读统计） ----
+  var readsModal = document.getElementById('anm-reads-modal');
+  ['anm-reads-close', 'anm-reads-ok'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('click', function () { closeMask(readsModal); });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      if (readsModal && !readsModal.hidden) closeMask(readsModal);
+      else if (edModal && !edModal.hidden) closeMask(edModal);
+    }
+  });
+
+  document.addEventListener('click', async function (e) {
+    var editBtn = e.target.closest('.js-anm-edit');
+    if (editBtn) {
+      var ann = annMap[editBtn.getAttribute('data-id') || ''];
+      if (ann) { resetEditor(ann); openMask(edModal); }
+      return;
+    }
+
+    var pinBtn = e.target.closest('.js-anm-pin');
+    if (pinBtn) {
+      var aid = pinBtn.getAttribute('data-id');
+      var nextPin = pinBtn.getAttribute('data-pinned') !== '1';
+      try {
+        var r = await fetch('/admin/announcements/' + aid + '/status', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ action: 'pin', is_pinned: nextPin })
+        });
+        var d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || '操作失败');
+        if (window.MheroFeedback && MheroFeedback.flash) MheroFeedback.flash('success', d.message);
+        window.location.reload();
+      } catch (err) { toast(err.message || '操作失败', 'error'); }
+      return;
+    }
+
+    var stBtn = e.target.closest('.js-anm-status');
+    if (stBtn) {
+      var aid2 = stBtn.getAttribute('data-id');
+      var act = stBtn.getAttribute('data-action');
+      try {
+        var r2 = await fetch('/admin/announcements/' + aid2 + '/status', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ action: act })
+        });
+        var d2 = await r2.json();
+        if (!r2.ok || !d2.ok) throw new Error(d2.error || '操作失败');
+        if (window.MheroFeedback && MheroFeedback.flash) MheroFeedback.flash('success', d2.message);
+        window.location.reload();
+      } catch (err) { toast(err.message || '操作失败', 'error'); }
+      return;
+    }
+
+    var delBtn = e.target.closest('.js-anm-delete');
+    if (delBtn) {
+      var aid3 = delBtn.getAttribute('data-id');
+      var ttl = delBtn.getAttribute('data-title') || '该公告';
+      var ok = true;
+      if (window.MheroFeedback && MheroFeedback.confirm) {
+        ok = await MheroFeedback.confirm({
+          title: '删除公告确认',
+          content: '确认永久删除公告「' + ttl + '」？删除后无法恢复。',
+          type: 'error', okText: '确认删除', danger: true
+        });
+      }
+      if (!ok) return;
+      var prevScroll = window.scrollY;
+      try {
+        var r3 = await fetch('/admin/announcements/' + aid3 + '/status', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ action: 'delete' })
+        });
+        var d3 = await r3.json();
+        if (!r3.ok || !d3.ok) throw new Error(d3.error || '删除失败');
+        var tr = document.querySelector('#anm-table tr[data-ann-id="' + aid3 + '"]');
+        if (tr) tr.remove();
+        toast(d3.message || '公告已删除', 'success');
+        window.scrollTo({ top: prevScroll, behavior: 'instant' });
+      } catch (err) { toast(err.message || '删除失败', 'error'); }
+      return;
+    }
+
+    var rdBtn = e.target.closest('.js-anm-reads');
+    if (rdBtn) {
+      var aid4 = rdBtn.getAttribute('data-id');
+      try {
+        var r4 = await fetch('/admin/announcements/' + aid4 + '/reads', {
+          credentials: 'same-origin', headers: { 'Accept': 'application/json' }
+        });
+        var d4 = await r4.json();
+        if (!r4.ok || !d4.ok) throw new Error(d4.error || '查询失败');
+        document.getElementById('anm-reads-title').textContent = '阅读统计 · ' + (d4.title || '');
+        document.getElementById('anm-read-hd').textContent = '已读人员（' + (d4.read_count || 0) + '）';
+        document.getElementById('anm-unread-hd').textContent = '未读人员（' + (d4.unread_count || 0) + '）';
+        var rList = document.getElementById('anm-read-list');
+        var uList = document.getElementById('anm-unread-list');
+        rList.innerHTML = '';
+        uList.innerHTML = '';
+        if (!(d4.read_users || []).length) {
+          rList.textContent = '暂无已读人员';
+        } else {
+          d4.read_users.forEach(function (u) {
+            var row = document.createElement('div');
+            row.style.cssText = 'display:flex;justify-content:space-between;gap:8px';
+            row.innerHTML = '<span></span><span style="color:#475569;font-size:12px"></span>';
+            row.children[0].textContent = u.display;
+            row.children[1].textContent = u.read_at;
+            rList.appendChild(row);
+          });
+        }
+        if (!(d4.unread_users || []).length) {
+          uList.textContent = '目标受众已全部阅读';
+        } else {
+          d4.unread_users.forEach(function (u) {
+            var row = document.createElement('div');
+            row.style.cssText = 'display:flex;justify-content:space-between;gap:8px';
+            row.innerHTML = '<span></span><span style="color:#475569;font-size:12px"></span>';
+            row.children[0].textContent = u.display;
+            row.children[1].textContent = u.role_label;
+            uList.appendChild(row);
+          });
+        }
+        openMask(readsModal);
+      } catch (err) { toast(err.message || '查询阅读统计失败', 'error'); }
+    }
+  });
+})();
+</script>
+{% endblock %}

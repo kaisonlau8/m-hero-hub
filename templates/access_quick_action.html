@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}快捷审批 · 猛士售后智能管理{% endblock %}
+{% block page_id %}access-quick-action{% endblock %}
+{% block spin_tip %}正在加载审批详情…{% endblock %}
+{% block body %}
+<div class="ant-card" style="max-width:580px;margin:24px auto">
+  <div class="ant-card-head">
+    <h1 class="ant-card-head-title" style="font-size:18px;margin:0">权限申请一键审批确认</h1>
+    {% if req %}
+    <span class="ant-tag {{ 'ant-tag-success' if req.status == 'approved' else ('ant-tag-error' if req.status == 'rejected' else 'ant-tag-warning') }}">{{ req.status_label }}</span>
+    {% endif %}
+  </div>
+  <div class="ant-card-body" style="padding:24px;display:flex;flex-direction:column;gap:16px">
+    {% if not token_valid %}
+    <div style="padding:14px 16px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:14px;line-height:1.6">
+      {{ done_msg }}
+    </div>
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <a class="ant-btn ant-btn-primary" href="/admin/access-requests">进入审批工作台</a>
+    </div>
+    {% elif executed %}
+    <div style="padding:14px 16px;border-radius:12px;background:{{ '#f0fdf4' if done_ok else '#fef2f2' }};border:1px solid {{ '#bbf7d0' if done_ok else '#fecaca' }};color:{{ '#166534' if done_ok else '#991b1b' }};font-size:14px;line-height:1.6">
+      {{ done_msg }}
+    </div>
+    {% if req %}
+    <div class="ant-descriptions" style="grid-template-columns:none">
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">申请人</span><span class="ant-descriptions-item-content">{{ req.applicant_name }}（{{ req.applicant_role_label }}）</span></div>
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">申请系统（只读）</span><span class="ant-descriptions-item-content">{{ req.requested_app_labels|join('、') }}</span></div>
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">当前状态</span><span class="ant-descriptions-item-content">{{ req.status_label }}{% if req.reviewer_name %} · {{ req.reviewer_name }}{% endif %}</span></div>
+    </div>
+    {% endif %}
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <a class="ant-btn" href="/">返回首页</a>
+      <a class="ant-btn ant-btn-primary" href="/admin/access-requests">查看全部审批</a>
+    </div>
+    {% elif req.status != 'pending' %}
+    <div style="padding:14px 16px;border-radius:12px;background:#f8fafc;border:1px solid var(--ant-color-split);color:var(--color-text-primary);font-size:14px;line-height:1.6">
+      该权限申请已由 <strong>{{ req.reviewer_name or '超级管理员' }}</strong> 于 {{ req.reviewed_at }} 处理完毕（{{ req.status_label }}），无需重复审批。
+    </div>
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <a class="ant-btn ant-btn-primary" href="/admin/access-requests">查看审批工作台</a>
+    </div>
+    {% else %}
+    <div class="ant-descriptions" style="grid-template-columns:none">
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">申请人</span><span class="ant-descriptions-item-content"><strong>{{ req.applicant_name }}</strong>（{{ req.applicant_role_label }}）</span></div>
+      <div class="ant-descriptions-item">
+        <span class="ant-descriptions-item-label">申请系统（只读）</span>
+        <span class="ant-descriptions-item-content" style="display:flex;flex-wrap:wrap;gap:6px">
+          {% for lbl in req.requested_app_labels %}<span class="ant-tag ant-tag-processing">{{ lbl }}</span>{% endfor %}
+        </span>
+      </div>
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">申请理由</span><span class="ant-descriptions-item-content">{{ req.reason or '—' }}</span></div>
+      <div class="ant-descriptions-item"><span class="ant-descriptions-item-label">提交时间</span><span class="ant-descriptions-item-content">{{ req.created_at }}</span></div>
+    </div>
+
+    <form method="post" action="/admin/access-requests/{{ req.id }}/quick-action" style="display:flex;flex-direction:column;gap:14px">
+      <input type="hidden" name="decision" value="{{ decision }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <div>
+        <label for="qa-note" style="display:block;font-size:13px;font-weight:600;margin-bottom:6px">审批说明（选填）</label>
+        <textarea id="qa-note" name="note" class="ant-input" style="width:100%;min-height:76px;padding:10px 12px;box-sizing:border-box" maxlength="500" placeholder="{{ '同意开通只读访问权限' if decision == 'approve' else '请填写驳回原因（将同步通知申请人）' }}"></textarea>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+        <a class="ant-btn" href="/admin/access-requests">前往审批工作台</a>
+        <button type="submit" class="ant-btn {{ 'ant-btn-primary' if decision == 'approve' else 'ant-btn-primary ant-btn-dangerous' }}">
+          {{ '确认同意（仅开通只读权限）' if decision == 'approve' else '确认驳回申请' }}
+        </button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
