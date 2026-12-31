@@ -28,7 +28,7 @@
       background: #ffffff;
       border-radius: 16px;
       box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
-      padding: 36px 32px 32px;
+      padding: 36px 32px 30px;
       box-sizing: border-box;
     }
     .otp-brand {
@@ -52,71 +52,31 @@
       color: var(--color-text-primary, #0f172a);
       letter-spacing: -0.01em;
     }
-    .otp-feishu-wrap {
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-      margin-bottom: 18px;
-    }
-    .otp-feishu-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 9px;
-      width: 100%;
-      height: 44px;
-      padding: 0 18px;
+    .otp-notice {
+      padding: 10px 14px;
       border-radius: 10px;
-      font-size: 15px;
-      font-weight: 600;
-      line-height: 1.35;
-      text-decoration: none;
-      box-sizing: border-box;
-      transition: background-color 150ms ease, box-shadow 150ms ease;
+      font-size: 13.5px;
+      line-height: 1.5;
+      border: 1px solid transparent;
+      margin-bottom: 16px;
     }
-    .otp-feishu-btn:hover {
-      text-decoration: none;
+    .otp-notice[hidden] { display: none; }
+    .otp-notice.is-error {
+      background: #fef2f2;
+      border-color: #fecaca;
+      color: #991b1b;
     }
-    .otp-feishu-btn:focus-visible {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.24);
-    }
-    .otp-feishu-ico {
-      width: 18px;
-      height: 18px;
-      flex: none;
-      display: block;
-    }
-    .otp-divider {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 12.5px;
-      line-height: 1.4;
-      color: #475569;
-    }
-    .otp-divider::before,
-    .otp-divider::after {
-      content: "";
-      flex: 1 1 auto;
-      height: 1px;
-      background: #e2e8f0;
-    }
-    .otp-submit-secondary {
-      background: #f8fafc;
-      border-color: #cbd5e1;
-      color: #0f172a;
-    }
-    .otp-submit-secondary:hover {
-      background: #f1f5f9;
-      border-color: #94a3b8;
-      color: #0f172a;
+    .otp-notice.is-success {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+      color: #166534;
     }
     .otp-form {
       display: flex;
       flex-direction: column;
       gap: 18px;
     }
+    .otp-form[hidden] { display: none; }
     .otp-field {
       display: flex;
       flex-direction: column;
@@ -128,6 +88,11 @@
       font-weight: 600;
       line-height: 1.4;
       color: var(--color-text-primary, #171717);
+    }
+    .otp-input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
     }
     .otp-input {
       width: 100%;
@@ -143,6 +108,9 @@
       font-variant-numeric: tabular-nums;
       transition: border-color 150ms ease, box-shadow 150ms ease;
     }
+    .otp-input.has-toggle {
+      padding-right: 44px;
+    }
     .otp-input::placeholder {
       color: #737373;
     }
@@ -150,6 +118,37 @@
       outline: none;
       border-color: var(--ant-primary, #1677ff);
       box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.14);
+    }
+    .otp-eye-btn {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 34px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: #475569;
+      cursor: pointer;
+      padding: 0;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .otp-eye-btn:hover {
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    .otp-eye-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.25);
+    }
+    .otp-eye-btn svg {
+      width: 18px;
+      height: 18px;
+      display: block;
     }
     .otp-code-row {
       display: flex;
@@ -163,7 +162,7 @@
     }
     .otp-send-btn {
       flex: none;
-      min-width: 124px;
+      min-width: 120px;
       height: 44px;
       padding: 0 14px;
       border-radius: 10px;
@@ -176,37 +175,80 @@
     .otp-submit-btn {
       width: 100%;
       height: 44px;
-      margin-top: 4px;
+      margin-top: 2px;
       border-radius: 10px;
       font-size: 15px;
       font-weight: 600;
       line-height: 1.35;
       justify-content: center;
     }
-    .otp-notice {
-      padding: 10px 14px;
-      border-radius: 10px;
-      font-size: 13.5px;
-      line-height: 1.5;
-      border: 1px solid transparent;
-    }
-    .otp-notice[hidden] { display: none; }
-    .otp-notice.is-error {
-      background: #fef2f2;
-      border-color: #fecaca;
-      color: #991b1b;
-    }
-    .otp-notice.is-success {
-      background: #f0fdf4;
-      border-color: #bbf7d0;
-      color: #166534;
-    }
     .otp-hint {
-      margin: 4px 0 0;
+      margin: -4px 0 0;
       text-align: center;
       font-size: 12.5px;
       line-height: 1.5;
       color: #475569;
+    }
+    .otp-divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 22px 0 14px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      color: #475569;
+    }
+    .otp-divider::before,
+    .otp-divider::after {
+      content: "";
+      flex: 1 1 auto;
+      height: 1px;
+      background: #e2e8f0;
+    }
+    .otp-alt-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .otp-alt-grid.is-single {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .otp-alt-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      width: 100%;
+      height: 44px;
+      padding: 0 12px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: #0f172a;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      text-decoration: none;
+      box-sizing: border-box;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .otp-alt-btn:hover {
+      background: #f1f5f9;
+      border-color: #94a3b8;
+      color: #0f172a;
+      text-decoration: none;
+    }
+    .otp-alt-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.2);
+    }
+    .otp-alt-ico {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      display: block;
     }
     .otp-footer {
       margin-top: 24px;
@@ -218,49 +260,29 @@
     @media (max-width: 480px) {
       .otp-shell { padding: 20px 16px; }
       .otp-card { padding: 28px 20px 24px; }
-      .otp-send-btn { min-width: 112px; padding: 0 12px; }
+      .otp-send-btn { min-width: 110px; padding: 0 12px; }
+      .otp-alt-btn { font-size: 13px; padding: 0 10px; gap: 6px; }
     }
   </style>
 </head>
 <body>
   {{ ds_sprite()|safe }}
   <main class="otp-shell">
-    <section class="otp-card" aria-label="飞书验证码登录">
+    <section class="otp-card" aria-label="系统登录">
       <div class="otp-brand">
         <img class="otp-brand-logo" src="/ds/brand/logo-blue.png" srcset="/ds/brand/logo-blue@2x.png 2x" alt="猛士" height="36">
         <h1>猛士售后智能管理</h1>
       </div>
 
-      {% if feishu_oauth_enabled %}
-      <div class="otp-feishu-wrap">
-        {% if initial_err %}
-        <div class="otp-notice is-error" id="otp-notice" role="alert" aria-live="polite">{{ initial_err }}</div>
-        {% else %}
-        <div class="otp-notice" id="otp-notice" role="alert" aria-live="polite" hidden></div>
-        {% endif %}
-        <a class="ant-btn ant-btn-primary otp-feishu-btn" id="feishu-oauth-btn" href="{{ feishu_login_url }}">
-          <svg class="otp-feishu-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M4.2 5.4L13.8 11.1L19.8 6.4L11.7 3.8L4.2 5.4Z" fill="currentColor" fill-opacity="0.95"/>
-            <path d="M4.2 5.4L10.3 15.1L13.8 11.1L4.2 5.4Z" fill="currentColor" fill-opacity="0.72"/>
-            <path d="M10.3 15.1L19.8 19.6L16.2 10.6L10.3 15.1Z" fill="currentColor" fill-opacity="0.88"/>
-          </svg>
-          <span>飞书一键登录</span>
-        </a>
-        <div class="otp-divider" role="separator"><span>或使用飞书验证码登录</span></div>
-      </div>
+      {% if initial_err %}
+      <div class="otp-notice is-error" id="otp-notice" role="alert" aria-live="polite">{{ initial_err }}</div>
+      {% else %}
+      <div class="otp-notice" id="otp-notice" role="alert" aria-live="polite" hidden></div>
       {% endif %}
 
-      <form class="otp-form" id="otp-login-form" autocomplete="on" novalidate>
-        <input type="hidden" id="otp-next" value="{{ next_url }}">
+      <input type="hidden" id="auth-next" value="{{ next_url }}">
 
-        {% if not feishu_oauth_enabled %}
-        {% if initial_err %}
-        <div class="otp-notice is-error" id="otp-notice" role="alert" aria-live="polite">{{ initial_err }}</div>
-        {% else %}
-        <div class="otp-notice" id="otp-notice" role="alert" aria-live="polite" hidden></div>
-        {% endif %}
-        {% endif %}
-
+      <form class="otp-form" id="otp-login-form" autocomplete="on" novalidate{% if initial_mode == 'password' %} hidden{% endif %}>
         <div class="otp-field">
           <label for="otp-phone">飞书绑定手机号</label>
           <input
@@ -294,9 +316,69 @@
           </div>
         </div>
 
-        <button type="submit" class="ant-btn {{ 'otp-submit-secondary' if feishu_oauth_enabled else 'ant-btn-primary' }} otp-submit-btn" id="otp-submit-btn">登录</button>
+        <button type="submit" class="ant-btn ant-btn-primary otp-submit-btn" id="otp-submit-btn">登录</button>
         <p class="otp-hint">验证码将发送至您的企业飞书私聊消息</p>
       </form>
+
+      <form class="otp-form" id="pw-login-form" autocomplete="on" novalidate{% if initial_mode != 'password' %} hidden{% endif %}>
+        <div class="otp-field">
+          <label for="pw-identifier">手机号或用户名</label>
+          <input
+            type="text"
+            id="pw-identifier"
+            name="identifier"
+            class="otp-input"
+            autocomplete="username"
+            placeholder="请输入手机号或用户名"
+            required
+          >
+        </div>
+
+        <div class="otp-field">
+          <label for="pw-password">登录密码</label>
+          <div class="otp-input-wrap">
+            <input
+              type="password"
+              id="pw-password"
+              name="password"
+              class="otp-input has-toggle"
+              autocomplete="current-password"
+              placeholder="请输入登录密码"
+              required
+            >
+            <button type="button" class="otp-eye-btn" id="pw-eye-btn" aria-label="显示密码" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="ant-btn ant-btn-primary otp-submit-btn" id="pw-submit-btn">登录</button>
+      </form>
+
+      <div class="otp-divider" role="separator"><span>其他登录方式</span></div>
+
+      <div class="otp-alt-grid{{ '' if feishu_oauth_enabled else ' is-single' }}">
+        {% if feishu_oauth_enabled %}
+        <a class="ant-btn otp-alt-btn" id="feishu-oauth-btn" href="{{ feishu_login_url }}">
+          <svg class="otp-alt-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4.2 5.4L13.8 11.1L19.8 6.4L11.7 3.8L4.2 5.4Z" fill="#1677ff"/>
+            <path d="M4.2 5.4L10.3 15.1L13.8 11.1L4.2 5.4Z" fill="#1677ff" fill-opacity="0.7"/>
+            <path d="M10.3 15.1L19.8 19.6L16.2 10.6L10.3 15.1Z" fill="#1677ff" fill-opacity="0.88"/>
+          </svg>
+          <span>通过飞书登录</span>
+        </a>
+        {% endif %}
+        <button type="button" class="ant-btn otp-alt-btn" id="auth-mode-toggle" data-mode="{{ initial_mode }}">
+          <svg class="otp-alt-ico" id="auth-mode-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="11" width="16" height="9" rx="2"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+          <span id="auth-mode-label">{{ '通过飞书验证码登录' if initial_mode == 'password' else '通过密码登录' }}</span>
+        </button>
+      </div>
     </section>
 
     <footer class="otp-footer">猛士科技 · 交付服务部 · 服务运营 · 刘明轩开发</footer>
@@ -304,17 +386,26 @@
 
   <script>
   (function () {
-    var form = document.getElementById('otp-login-form');
+    var otpForm = document.getElementById('otp-login-form');
+    var pwForm = document.getElementById('pw-login-form');
     var phoneInp = document.getElementById('otp-phone');
     var codeInp = document.getElementById('otp-code');
-    var nextInp = document.getElementById('otp-next');
+    var nextInp = document.getElementById('auth-next');
     var sendBtn = document.getElementById('otp-send-btn');
     var submitBtn = document.getElementById('otp-submit-btn');
+    var pwIdentInp = document.getElementById('pw-identifier');
+    var pwPassInp = document.getElementById('pw-password');
+    var pwEyeBtn = document.getElementById('pw-eye-btn');
+    var pwSubmitBtn = document.getElementById('pw-submit-btn');
+    var toggleBtn = document.getElementById('auth-mode-toggle');
+    var toggleLabel = document.getElementById('auth-mode-label');
     var noticeEl = document.getElementById('otp-notice');
+    var currentMode = toggleBtn ? (toggleBtn.getAttribute('data-mode') || 'otp') : 'otp';
     var cooldownTimer = null;
     var cooldownLeft = 0;
     var sending = false;
     var verifying = false;
+    var pwSubmitting = false;
 
     function showNotice(kind, text) {
       if (!noticeEl) return;
@@ -331,6 +422,49 @@
 
     function cleanDigits(val, maxLen) {
       return String(val || '').replace(/\D+/g, '').slice(0, maxLen);
+    }
+
+    function switchMode(nextMode) {
+      currentMode = nextMode === 'password' ? 'password' : 'otp';
+      if (otpForm) otpForm.hidden = (currentMode === 'password');
+      if (pwForm) pwForm.hidden = (currentMode !== 'password');
+      if (toggleBtn) toggleBtn.setAttribute('data-mode', currentMode);
+      if (toggleLabel) {
+        toggleLabel.textContent = currentMode === 'password' ? '通过飞书验证码登录' : '通过密码登录';
+      }
+      showNotice('', '');
+      try {
+        var u = new URL(window.location.href);
+        if (currentMode === 'password') {
+          u.searchParams.set('mode', 'password');
+        } else {
+          u.searchParams.delete('mode');
+        }
+        window.history.replaceState(null, '', u.pathname + (u.search ? u.search : ''));
+      } catch (_) {}
+      if (currentMode === 'password' && pwIdentInp) {
+        if (!pwIdentInp.value && phoneInp && phoneInp.value) {
+          pwIdentInp.value = phoneInp.value;
+        }
+        pwIdentInp.focus();
+      } else if (phoneInp) {
+        phoneInp.focus();
+      }
+    }
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        switchMode(currentMode === 'password' ? 'otp' : 'password');
+      });
+    }
+
+    if (pwEyeBtn && pwPassInp) {
+      pwEyeBtn.addEventListener('click', function () {
+        var showing = pwPassInp.type === 'text';
+        pwPassInp.type = showing ? 'password' : 'text';
+        pwEyeBtn.setAttribute('aria-pressed', showing ? 'false' : 'true');
+        pwEyeBtn.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+      });
     }
 
     function startCooldown(seconds) {
@@ -410,8 +544,8 @@
 
     if (sendBtn) sendBtn.addEventListener('click', handleSend);
 
-    if (form) {
-      form.addEventListener('submit', async function (e) {
+    if (otpForm) {
+      otpForm.addEventListener('submit', async function (e) {
         e.preventDefault();
         if (verifying) return;
         var phone = cleanDigits(phoneInp ? phoneInp.value : '', 11);
@@ -459,6 +593,57 @@
           submitBtn.textContent = '登录';
         } finally {
           verifying = false;
+        }
+      });
+    }
+
+    if (pwForm) {
+      pwForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (pwSubmitting) return;
+        var identifier = String(pwIdentInp ? pwIdentInp.value : '').trim();
+        var password = String(pwPassInp ? pwPassInp.value : '');
+        if (!identifier) {
+          showNotice('error', '请输入手机号或用户名');
+          if (pwIdentInp) pwIdentInp.focus();
+          return;
+        }
+        if (!password) {
+          showNotice('error', '请输入登录密码');
+          if (pwPassInp) pwPassInp.focus();
+          return;
+        }
+        pwSubmitting = true;
+        pwSubmitBtn.disabled = true;
+        pwSubmitBtn.textContent = '登录中…';
+        showNotice('', '');
+        try {
+          var resp = await fetch('/_auth/password/login', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({
+              identifier: identifier,
+              password: password,
+              next: nextInp ? nextInp.value : '/'
+            })
+          });
+          var data = {};
+          try { data = await resp.json(); } catch (_) {}
+          if (!resp.ok || !data.ok) {
+            showNotice('error', data.message || '账号或密码错误');
+            pwSubmitBtn.disabled = false;
+            pwSubmitBtn.textContent = '登录';
+            if (pwPassInp) pwPassInp.select();
+            return;
+          }
+          window.location.assign(data.redirect || '/');
+        } catch (_) {
+          showNotice('error', '网络连接异常，请稍后重试');
+          pwSubmitBtn.disabled = false;
+          pwSubmitBtn.textContent = '登录';
+        } finally {
+          pwSubmitting = false;
         }
       });
     }

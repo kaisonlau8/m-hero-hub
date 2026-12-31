@@ -39,11 +39,10 @@
   </div>
 </div>
 
-{% if login_mode != 'feishu_otp' %}
-<div class="ant-card" style="max-width:600px">
-  <div class="ant-card-head"><h2 class="ant-card-head-title">更改密码</h2></div>
+<div class="ant-card" style="max-width:600px;margin-top:20px">
+  <div class="ant-card-head"><h2 class="ant-card-head-title">修改登录密码</h2></div>
   <div class="ant-card-body">
-  <form method="post" action="/account/password" autocomplete="off">
+  <form id="account-pw-form" method="post" action="/account/password" autocomplete="off">
     <div class="ant-form-item"><label class="ant-form-item-label" for="pw-old">当前密码</label>
       <div class="ant-form-item-control"><input class="ant-input" type="password" id="pw-old" name="old" required autocomplete="current-password"></div></div>
     <div class="ant-form-item"><label class="ant-form-item-label" for="pw-new">新密码</label>
@@ -55,35 +54,77 @@
   </form>
   </div>
 </div>
-{% endif %}
 {% endblock %}
 
 {% block tail %}
-{% if login_mode != 'feishu_otp' %}
 <script>
 (function () {
+  var form = document.getElementById('account-pw-form');
   var btn = document.getElementById('pw-go');
-  if (!btn || !btn.form) return;
-  const form = btn.form;
-  const password = document.getElementById('pw-new');
-  const confirmation = document.getElementById('pw-new2');
-
-  // Validate before the shared document listener enters the loading state.
-  window.addEventListener('submit', function (event) {
-    if (event.target !== form || password.value === confirmation.value) return;
-    event.preventDefault();
-    event.stopPropagation();
-    confirmation.setAttribute('aria-invalid', 'true');
-    confirmation.focus();
-    MheroFeedback.toast('error', '两次输入的新密码不一致');
-  }, true);
+  var oldInp = document.getElementById('pw-old');
+  var password = document.getElementById('pw-new');
+  var confirmation = document.getElementById('pw-new2');
+  if (!form || !btn || !oldInp || !password || !confirmation) return;
+  var busy = false;
 
   [password, confirmation].forEach(function (input) {
     input.addEventListener('input', function () {
       confirmation.removeAttribute('aria-invalid');
     });
   });
+
+  form.addEventListener('submit', async function (event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (busy) return;
+    if (!oldInp.value) {
+      MheroFeedback.toast('error', '请输入当前密码');
+      oldInp.focus();
+      return;
+    }
+    if (password.value !== confirmation.value) {
+      confirmation.setAttribute('aria-invalid', 'true');
+      confirmation.focus();
+      MheroFeedback.toast('error', '两次输入的新密码不一致');
+      return;
+    }
+    if (password.value.length < 10 || !/[a-z]/.test(password.value) || !/[A-Z]/.test(password.value) || !/\d/.test(password.value)) {
+      password.focus();
+      MheroFeedback.toast('error', '新密码至少 10 位，且同时包含大写字母、小写字母和数字');
+      return;
+    }
+    busy = true;
+    btn.disabled = true;
+    try {
+      var resp = await fetch('/account/password', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        body: JSON.stringify({
+          old: oldInp.value,
+          new: password.value,
+          new2: confirmation.value
+        })
+      });
+      var data = {};
+      try { data = await resp.json(); } catch (_) {}
+      if (!resp.ok || !data.ok) {
+        MheroFeedback.toast('error', data.error || '密码修改失败，请重试');
+        return;
+      }
+      form.reset();
+      MheroFeedback.toast('success', data.message || '密码已修改，下次登录请使用新密码');
+    } catch (_) {
+      MheroFeedback.toast('error', '网络连接异常，请稍后重试');
+    } finally {
+      busy = false;
+      btn.disabled = false;
+    }
+  });
 })();
 </script>
-{% endif %}
 {% endblock %}

@@ -72,7 +72,7 @@ _auth = _mhero_auth_init(
     account_paths=["/admin/accounts*", "/admin/access-requests*", "/admin/announcements*"],
     any_role_paths=["/account/password", "/access-requests/*", "/announcements/*/read"],
     user_get_paths=["/*"],
-    custom_auth_routes={"/login", "/otp/send", "/otp/verify", "/feishu/login", "/feishu/callback", "/logout"},
+    custom_auth_routes={"/login", "/otp/send", "/otp/verify", "/feishu/login", "/feishu/callback", "/password/login", "/set-password", "/logout"},
     userbar=True,
     userbar_account_url="/account",
     userbar_accounts_url="/admin/accounts",
@@ -795,6 +795,7 @@ _AUDIT_ACTION_LABELS = {
     "disable": "停用账号",
     "enable": "启用账号",
     "self_password": "修改密码",
+    "password_setup": "首次设置登录密码",
     "update_template": "更新角色权限模板",
     "update_binding": "更新账号权限与范围",
     "feishu_register": "自动注册",
@@ -1819,10 +1820,11 @@ def _safe_next_param(raw_next: str) -> str:
     return "/"
 
 
-def _build_sso_session_payload(acct: dict) -> dict:
+def _build_sso_session_payload(acct: dict, *, need_password_setup: bool | None = None) -> dict:
     now = _auth.cfg.clock()
     life = int(_auth.cfg.session_hours * 3600)
     role = str(acct.get("level") or "user")
+    npw = bool(acct.get("need_password_setup") if need_password_setup is None else need_password_setup)
     return {
         "sub": str(acct["name"]),
         "name": str(acct["name"]),
@@ -1835,7 +1837,15 @@ def _build_sso_session_payload(acct: dict) -> dict:
         "iat": now,
         "exp": now + life,
         "rv": 0.0,
+        "npw": npw,
     }
+
+
+def _set_password_redirect_url(raw_next: str) -> str:
+    safe_nxt = _safe_next_param(raw_next)
+    if safe_nxt and safe_nxt != "/":
+        return "/_auth/set-password?" + urllib.parse.urlencode({"next": safe_nxt})
+    return "/_auth/set-password"
 
 
 def _attach_sso_cookies(resp, sso_payload: dict) -> None:
@@ -1955,6 +1965,8 @@ def otp_login_page():
     raw_next = (request.args.get("next") or "/").strip()
     sess = _self_session()
     if sess is not None:
+        if getattr(sess, "need_password_setup", False):
+            return redirect(_set_password_redirect_url(raw_next), code=302)
         sso_payload = {
             "sub": sess.sub or sess.name,
             "name": sess.name,
@@ -1967,23 +1979,19 @@ def otp_login_page():
             "iat": sess.iat or _auth.cfg.clock(),
             "exp": sess.exp or (_auth.cfg.clock() + _auth.cfg.session_hours * 3600),
             "rv": 0.0,
+            "npw": False,
         }
         return redirect(_resolve_post_login_redirect(raw_next, sso_payload), code=302)
 
     app_id, app_secret = _feishu_oauth_credentials()
     feishu_oauth_enabled = bool(app_id and app_secret)
-    manual = (request.args.get("manual") or "").strip() == "1"
     initial_err = (request.args.get("err") or "").strip()[:160]
+    raw_mode = (request.args.get("mode") or "").strip().lower()
+    initial_mode = "password" if raw_mode == "password" else "otp"
     safe_next = _safe_next_param(raw_next)
     feishu_login_url = "/_auth/feishu/login" + (
         ("?" + urllib.parse.urlencode({"next": safe_next})) if safe_next and safe_next != "/" else ""
     )
-
-    # 飞书内嵌浏览器自动无感触发 OAuth（带 ?manual=1 或 ?err= 时停止自动跳，彻底防死循环）
-    if feishu_oauth_enabled and _is_feishu_webview() and not manual and not initial_err:
-        auto_resp = redirect(feishu_login_url, code=302)
-        auto_resp.headers["Cache-Control"] = "no-store"
-        return auto_resp
 
     resp = Response(
         render_template(
@@ -1992,6 +2000,7 @@ def otp_login_page():
             feishu_oauth_enabled=feishu_oauth_enabled,
             feishu_login_url=feishu_login_url,
             initial_err=initial_err,
+            initial_mode=initial_mode,
         ),
         mimetype="text/html",
     )
@@ -2120,12 +2129,178 @@ def feishu_oauth_callback():
     except CasdoorError:
         return _feishu_login_fail_redirect("账号服务暂时不可用，请稍后重试", raw_next)
 
-    sso_payload = _build_sso_session_payload(acct)
-    dest = _resolve_post_login_redirect(raw_next, sso_payload)
+    need_pw = bool(acct.get("need_password_setup"))
+    sso_payload = _build_sso_session_payload(acct, need_password_setup=need_pw)
+    dest = _set_password_redirect_url(raw_next) if need_pw else _resolve_post_login_redirect(raw_next, sso_payload)
     resp = redirect(dest, code=302)
     resp.headers["Cache-Control"] = "no-store"
     _attach_sso_cookies(resp, sso_payload)
     resp.headers.add("Set-Cookie", _build_feishu_state_cookie("", 0, secure=_is_https_request()))
+    return resp
+
+
+@app.post("/_auth/password/login")
+def password_login():
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+    from mhero_auth.otp import OtpError
+
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    identifier = str(payload.get("identifier") or payload.get("username") or payload.get("account") or "").strip()
+    password = str(payload.get("password") or "")
+    raw_next = str(payload.get("next") or "/").strip()
+    if not identifier or not password:
+        return jsonify({"ok": False, "error": "missing_credentials", "message": "请输入手机号或用户名以及登录密码"}), 400
+
+    store = _get_otp_store()
+    ip = _client_ip()
+    try:
+        store.check_password_rate_limit(identifier, ip=ip)
+    except OtpError as exc:
+        return jsonify({"ok": False, "error": exc.code, "message": exc.message, "retry_after": exc.retry_after}), exc.status
+
+    svc = get_account_service()
+    if svc is None:
+        return jsonify({"ok": False, "error": "service_unavailable", "message": "账号服务未配置，请联系管理员"}), 503
+
+    try:
+        acct = svc.verify_password_login(identifier, password, policy_file=_active_policy_path())
+    except AccountError as exc:
+        if exc.status == 401:
+            fail = store.record_password_failure(identifier, ip=ip)
+            if fail.get("locked"):
+                return jsonify(
+                    {
+                        "ok": False,
+                        "error": "password_locked",
+                        "message": "密码连续输错次数过多，账号已暂时锁定，请 15 分钟后再试",
+                        "retry_after": int(fail.get("retry_after") or 900),
+                        "remaining_attempts": 0,
+                    }
+                ), 429
+            rem = int(fail.get("remaining_attempts") or 0)
+            msg = f"账号或密码错误，还可重试 {rem} 次" if rem > 0 else "账号或密码错误"
+            return jsonify({"ok": False, "error": "invalid_credentials", "message": msg, "remaining_attempts": rem}), 401
+        return jsonify({"ok": False, "error": "account_denied", "message": str(exc)}), exc.status
+    except CasdoorError:
+        return jsonify({"ok": False, "error": "account_backend_error", "message": "账号服务暂时不可用，请稍后重试"}), 502
+
+    store.clear_password_failures(identifier)
+    if acct.get("name") and str(acct["name"]).lower() != identifier.lower():
+        store.clear_password_failures(str(acct["name"]))
+
+    need_pw = bool(acct.get("need_password_setup"))
+    sso_payload = _build_sso_session_payload(acct, need_password_setup=need_pw)
+    dest = _set_password_redirect_url(raw_next) if need_pw else _resolve_post_login_redirect(raw_next, sso_payload)
+
+    resp = jsonify({"ok": True, "redirect": dest, "need_password_setup": need_pw})
+    resp.headers["Cache-Control"] = "no-store"
+    _attach_sso_cookies(resp, sso_payload)
+    return resp, 200
+
+
+@app.route("/_auth/set-password", methods=["GET", "POST"])
+def set_password_page():
+    from mhero_auth.accounts import AccountError
+    from mhero_auth.casdoor_admin import CasdoorError
+
+    sess = _self_session()
+    if request.method == "GET":
+        raw_next = _safe_next_param((request.args.get("next") or "/").strip())
+        if sess is None:
+            return redirect("/_auth/login?" + urllib.parse.urlencode({"next": raw_next}), code=302)
+        if not getattr(sess, "need_password_setup", False):
+            sso_payload = {
+                "sub": sess.sub or sess.name,
+                "name": sess.name,
+                "dn": sess.display or sess.name,
+                "em": sess.email or "",
+                "role": sess.global_role or sess.role,
+                "ga": bool(sess.ga),
+                "gr": bool(sess.gr),
+                "ap": list(sess.apps or ()),
+                "iat": sess.iat or _auth.cfg.clock(),
+                "exp": sess.exp or (_auth.cfg.clock() + _auth.cfg.session_hours * 3600),
+                "rv": 0.0,
+                "npw": False,
+            }
+            return redirect(_resolve_post_login_redirect(raw_next, sso_payload), code=302)
+        resp = Response(
+            render_template(
+                "set_password.html",
+                next_url=raw_next,
+                user_display=_hub_user_display(sess),
+                initial_err="",
+            ),
+            mimetype="text/html",
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    # POST /_auth/set-password
+    payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+    payload = payload if isinstance(payload, dict) else {}
+    raw_next = _safe_next_param(str(payload.get("next") or request.args.get("next") or "/").strip())
+    if sess is None:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "unauthorized", "message": "登录已过期，请重新登录"}), 401
+        return redirect("/_auth/login?" + urllib.parse.urlencode({"next": raw_next}), code=302)
+
+    new_pw = str(payload.get("new_password") or payload.get("new") or payload.get("password") or "")
+    confirm_pw = str(payload.get("confirm_password") or payload.get("new2") or payload.get("confirm") or "")
+    if not new_pw or not confirm_pw:
+        err_msg = "请输入并确认新密码"
+        if _wants_json():
+            return jsonify({"ok": False, "error": "missing_password", "message": err_msg}), 400
+        return Response(render_template("set_password.html", next_url=raw_next, user_display=_hub_user_display(sess), initial_err=err_msg), status=400, mimetype="text/html")
+    if new_pw != confirm_pw:
+        err_msg = "两次输入的密码不一致"
+        if _wants_json():
+            return jsonify({"ok": False, "error": "password_mismatch", "message": err_msg}), 400
+        return Response(render_template("set_password.html", next_url=raw_next, user_display=_hub_user_display(sess), initial_err=err_msg), status=400, mimetype="text/html")
+
+    svc = get_account_service()
+    if svc is None:
+        err_msg = "账号服务暂不可用，请联系管理员"
+        if _wants_json():
+            return jsonify({"ok": False, "error": "service_unavailable", "message": err_msg}), 503
+        return Response(render_template("set_password.html", next_url=raw_next, user_display=_hub_user_display(sess), initial_err=err_msg), status=503, mimetype="text/html")
+
+    try:
+        svc.complete_password_setup(sess.name, new_pw, actor_display=_hub_user_display(sess))
+    except AccountError as exc:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "invalid_password", "message": str(exc)}), exc.status
+        return Response(render_template("set_password.html", next_url=raw_next, user_display=_hub_user_display(sess), initial_err=str(exc)), status=exc.status, mimetype="text/html")
+    except CasdoorError:
+        err_msg = "密码保存失败，请稍后重试"
+        if _wants_json():
+            return jsonify({"ok": False, "error": "backend_error", "message": err_msg}), 502
+        return Response(render_template("set_password.html", next_url=raw_next, user_display=_hub_user_display(sess), initial_err=err_msg), status=502, mimetype="text/html")
+
+    now = _auth.cfg.clock()
+    life = int(_auth.cfg.session_hours * 3600)
+    sso_payload = {
+        "sub": sess.sub or sess.name,
+        "name": sess.name,
+        "dn": sess.display or sess.name,
+        "em": sess.email or "",
+        "role": sess.global_role or sess.role,
+        "ga": bool(sess.ga),
+        "gr": bool(sess.gr),
+        "ap": list(sess.apps or ()),
+        "iat": now,
+        "exp": now + life,
+        "rv": 0.0,
+        "npw": False,
+    }
+    dest = _resolve_post_login_redirect(raw_next, sso_payload)
+    if _wants_json():
+        resp = jsonify({"ok": True, "redirect": dest, "message": "登录密码设置成功"})
+    else:
+        resp = redirect(dest, code=302)
+    resp.headers["Cache-Control"] = "no-store"
+    _attach_sso_cookies(resp, sso_payload)
     return resp
 
 
@@ -2206,10 +2381,16 @@ def otp_verify():
     except CasdoorError:
         return jsonify({"ok": False, "error": "account_backend_error", "message": "账号服务暂时不可用，请稍后重试"}), 502
 
-    sso_payload = _build_sso_session_payload(acct)
-    dest = _resolve_post_login_redirect(raw_next, sso_payload)
+    need_pw = bool(acct.get("need_password_setup"))
+    sso_payload = _build_sso_session_payload(acct, need_password_setup=need_pw)
+    dest = _set_password_redirect_url(raw_next) if need_pw else _resolve_post_login_redirect(raw_next, sso_payload)
 
-    resp = jsonify({"ok": True, "redirect": dest, "is_new_user": bool(acct.get("is_new_user"))})
+    resp = jsonify({
+        "ok": True,
+        "redirect": dest,
+        "is_new_user": bool(acct.get("is_new_user")),
+        "need_password_setup": need_pw,
+    })
     resp.headers["Cache-Control"] = "no-store"
     _attach_sso_cookies(resp, sso_payload)
     return resp, 200
@@ -2255,30 +2436,72 @@ def _verify_password(name: str, pw: str) -> bool:
 def account_password():
     s = _self_session()
     if not s:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "请先登录"}), 401
         return Response("403 请先登录", 403, mimetype="text/plain; charset=utf-8")
-    old, new, new2 = request.form.get("old", ""), request.form.get("new", ""), request.form.get("new2", "")
+    data_in = request.get_json(silent=True) if request.is_json else None
+    if isinstance(data_in, dict):
+        old = str(data_in.get("old") or data_in.get("old_password") or "")
+        new = str(data_in.get("new") or data_in.get("new_password") or "")
+        new2 = str(data_in.get("new2") or data_in.get("confirm_password") or "")
+    else:
+        old = request.form.get("old", "")
+        new = request.form.get("new", "")
+        new2 = request.form.get("new2", "")
     if new != new2:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "两次输入的新密码不一致"}), 400
         return _account_render(err="两次输入的新密码不一致", status=400)
     if new == old:
+        if _wants_json():
+            return jsonify({"ok": False, "error": "新密码不能与当前密码相同"}), 400
         return _account_render(err="新密码不能与当前密码相同", status=400)
     from mhero_auth.accounts import AccountError, check_password
     try:
         check_password(s.name, new)
     except AccountError as exc:
+        if _wants_json():
+            return jsonify({"ok": False, "error": str(exc)}), 400
         return _account_render(err=str(exc), status=400)
     svc = get_account_service()
     if svc is None:
-        return _account_render(err="账号服务未配置，暂时无法修改密码，请联系管理员", status=503)
-    if not _verify_password(s.name, old):
-        svc.audit(s.name, "self_password", s.name, "FAILED: wrong current password", ok=False)
-        return _account_render(err="当前密码不正确", status=400)
-    try:
-        svc.c.set_password(s.name, new, need_update_password=False)
-    except Exception as exc:
-        svc.audit(s.name, "self_password", s.name, f"FAILED: {exc}", ok=False)
-        return _account_render(err="修改失败：" + str(exc)[:120], status=502)
-    svc.audit(s.name, "self_password", s.name, "")
-    return redirect("/account?msg=" + urllib.parse.quote("密码已修改，下次登录请使用新密码"))
+        err_msg = "账号服务未配置，暂时无法修改密码，请联系管理员"
+        if _wants_json():
+            return jsonify({"ok": False, "error": err_msg}), 503
+        return _account_render(err=err_msg, status=503)
+
+    if hasattr(svc, "change_own_password") and hasattr(svc.c, "check_password"):
+        try:
+            svc.change_own_password(s.name, old, new, actor_display=_hub_user_display(s))
+        except AccountError as exc:
+            if _wants_json():
+                return jsonify({"ok": False, "error": str(exc)}), exc.status
+            return _account_render(err=str(exc), status=exc.status)
+        except Exception as exc:
+            err_msg = "修改失败：" + str(exc)[:120]
+            if _wants_json():
+                return jsonify({"ok": False, "error": err_msg}), 502
+            return _account_render(err=err_msg, status=502)
+    else:
+        if not _verify_password(s.name, old):
+            svc.audit(_hub_user_display(s), "self_password", _hub_user_display(s), "FAILED: wrong current password", ok=False)
+            if _wants_json():
+                return jsonify({"ok": False, "error": "当前密码不正确"}), 400
+            return _account_render(err="当前密码不正确", status=400)
+        try:
+            svc.c.set_password(s.name, new, need_update_password=False)
+        except Exception as exc:
+            svc.audit(_hub_user_display(s), "self_password", _hub_user_display(s), f"FAILED: {exc}", ok=False)
+            err_msg = "修改失败：" + str(exc)[:120]
+            if _wants_json():
+                return jsonify({"ok": False, "error": err_msg}), 502
+            return _account_render(err=err_msg, status=502)
+        svc.audit(_hub_user_display(s), "self_password", _hub_user_display(s), "")
+
+    ok_msg = "密码已修改，下次登录请使用新密码"
+    if _wants_json():
+        return jsonify({"ok": True, "message": ok_msg})
+    return redirect("/account?msg=" + urllib.parse.quote(ok_msg))
 
 
 # ---------------------------------------------------------------- 权限申请与超管审批（仅限只读权限；绝不挂 /api/*）
