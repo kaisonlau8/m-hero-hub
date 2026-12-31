@@ -25,7 +25,7 @@
         </div>
         <h2>{{ s.name }}</h2>
         <p class="hub-desc">{{ s.desc }}</p>
-        <span class="hub-open-wrap" data-role="open-wrap" {% if not s.online %}title="服务离线：暂时无法打开，恢复后自动可用"{% endif %}>
+        <span class="hub-open-wrap" data-role="open-wrap" {% if not s.online %}title="当前服务未在线，恢复运行后即可访问"{% endif %}>
           <a class="ant-btn ant-btn-primary" href="{{ s.url }}" target="_blank" rel="noopener noreferrer" data-role="open" data-ds-link="off" {% if not s.online %}disabled aria-disabled="true"{% endif %}><svg class="ai" aria-hidden="true"><use href="#i-export"/></svg>打开</a>
         </span>
       </div>

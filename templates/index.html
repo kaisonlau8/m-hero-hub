@@ -104,9 +104,13 @@
   .hub-ico.t-red { background: var(--color-notification-error-background); color: var(--color-status-rose-text); }
   .hub-open-wrap { display: inline-flex; }
   .hub-open-wrap .ant-btn { min-width: 96px; }
-  .hub-search-input { width: 280px; max-width: 100%; height: 36px; }
+  .hub-search-input,
+  .ant-page-header-actions .hub-search-input,
+  #hub-search.ant-input { width: 280px; min-width: 260px; max-width: 100%; height: 36px; }
   @media (max-width: 768px) {
-    .hub-search-input { width: 100%; }
+    .hub-search-input,
+    .ant-page-header-actions .hub-search-input,
+    #hub-search.ant-input { width: 100%; min-width: 0; }
     .hub-open-wrap, .hub-open-wrap .ant-btn { width: 100%; }
   }
 </style>
@@ -116,7 +120,7 @@
     <h1>功能控制台入口</h1>
   </div>
   <div class="ant-page-header-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-    <input type="search" id="hub-search" class="ant-input hub-search-input" aria-label="搜索系统或功能" placeholder="搜索系统或功能（如：车主档案、车辆档案、用户分群）" autocomplete="off">
+    <input type="search" id="hub-search" class="ant-input hub-search-input" aria-label="搜索系统或功能模块" placeholder="搜索系统或功能模块" autocomplete="off">
     {% if can_request_access %}
     <a class="ant-btn" href="/access-requests"><svg class="ai" aria-hidden="true"><use href="#i-key"/></svg>申请系统只读权限</a>
     {% endif %}
@@ -230,7 +234,7 @@
         } else {
           btn.setAttribute('disabled', '');
           btn.setAttribute('aria-disabled', 'true');
-          if (wrap) wrap.title = '服务离线：暂时无法打开，恢复后自动可用';
+          if (wrap) wrap.title = '当前服务未在线，恢复运行后即可访问';
         }
       }
     });

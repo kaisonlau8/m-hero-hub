@@ -162,11 +162,11 @@
         <tbody id="anm-tbody">
           {% for a in announcements %}
           <tr data-ann-id="{{ a.id }}">
-            <td data-label="公告标题">
+            <td data-label="公告标题" style="min-width:200px;max-width:380px;white-space:normal;word-break:break-word;line-height:1.5">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 {% if a.is_pinned %}<span class="ant-tag ant-tag-processing">置顶</span>{% endif %}
                 {% if a.require_popup %}<span class="ant-tag ant-tag-warning">弹窗</span>{% endif %}
-                <a href="/announcements/{{ a.id }}" style="font-weight:600;color:var(--color-text-primary)">{{ a.title }}</a>
+                <a href="/announcements/{{ a.id }}" style="font-weight:600;color:var(--color-text-primary);white-space:normal;word-break:break-word">{{ a.title }}</a>
                 {% if a.attachments %}<span class="ant-tag">附件 {{ a.attachments|length }}</span>{% endif %}
               </div>
             </td>
